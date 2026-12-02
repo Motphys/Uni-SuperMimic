@@ -18,7 +18,7 @@ UniSuperMimic 是 [SuperMimic](https://supermimic.github.io) 在 **UniLab** 上�
 
 - **大规模 BONES-SEED**：在同一个仓库内完成 129,487 段、4730 万帧动作库的下载、转换、过滤、打包、训练和确定性评估。
 - **图捕获的固定形态 autoreset**：unilab 1.6.4 在 reset 间固定 body-packet 存储并发布调用方所有的 step 输出，reset 段因此以 CUDA 图重放运行——默认 8000 轮 BONES-SEED 配方在**单张 RTX 4090 上约 15 分钟**、**单张 RTX 5090 上约 14 分钟**完成训练，不含一次性编译（每种 GPU 各 3 seeds 均值：全库 norm_return 0.9313 与 0.9300、clip 成功率 99.8%）。
-- **单卡高效**：mjwarp、MuJoCo 和 Motrix 三个后端都支持高效单卡工作流；图捕获 autoreset 链与 learner 侧 CUDA 图下，learner 吞吐在单张 RTX 4090 上约 8.8 it/s，在单张 RTX 5090 上约 9.7 it/s。
+- **单卡高效**：mjwarp、MuJoCo 和 Motrix 三个后端都支持高效单卡工作流；图捕获 autoreset 链与 learner 侧 CUDA 图下，learner 吞吐在单张 RTX 4090 上约 8.8 it/s，在单张 RTX 5090 上约 9.7 it/s。物理改由主机 CPU 仿真时（MuJoCo 或 Motrix，Ryzen 9 9950X），同一配方在**单张 RTX 4090 上仍约 24 分钟**完成训练。
 - **三种仿真后端**：策略和数据集配置不变，可在 mjwarp、MuJoCo、Motrix 之间切换。
 
 <p align="center">
@@ -31,7 +31,7 @@ UniSuperMimic 是 [SuperMimic](https://supermimic.github.io) 在 **UniLab** 上�
   <img src="docs/assets/time_comparison.png" alt="各 SuperMimic 项目的训练墙钟时间与报告的跟踪分数对比" width="95%">
 </p>
 
-<p align="center"><em>达到报告结果所需的训练墙钟时间（对数时间轴），右侧为各项目报告的跟踪分数。UniSuperMimic 的各行是同一默认配方在不同硬件与仿真后端上的结果（RTX 4090 与 RTX 5090 两行为 3 seeds 均值，其余为单 seed），其中 MuJoCo 与 Motrix 在 CPU 上仿真、learner 在 GPU 上；UniSuperMimic 的训练时间不含一次性编译。历史 run 与消融存档见 <a href="docs/results_history.md">docs/results_history.md</a>（英文）。</em></p>
+<p align="center"><em>达到报告结果所需的训练墙钟时间（对数时间轴），右侧为各项目报告的跟踪分数。UniSuperMimic 的各行是同一默认配方在不同硬件与仿真后端上的结果（RTX 4090 与 RTX 5090 的 mjwarp 两行为 3 seeds 均值，其余为单 seed），其中 MuJoCo 与 Motrix 在 CPU 上仿真、learner 在 GPU 上；UniSuperMimic 的训练时间不含一次性编译。历史 run 与消融存档见 <a href="docs/results_history.md">docs/results_history.md</a>（英文）。</em></p>
 
 论文：[*SuperMimic: Scaling Humanoid Whole-Body Control with One Differentiable World Model*](https://arxiv.org/abs/2610.28480)，Qiayuan Liao 等。实现参考 `supermimic_vibed`，上游依赖为 PyPI `unilab`。
 
@@ -275,6 +275,15 @@ CUDA_VISIBLE_DEVICES=0 MUJOCO_GL=egl uv run unisupermimic-video \
 稳态 learner 吞吐在单张 RTX 4090 上约 8.8 it/s，在单张 RTX 5090 上约 9.7 it/s（第 1000–8000 轮）。RTX 5090 所在主机（Xeon Platinum 8380）的单核速度约为 RTX 4090 主机（Ryzen 9 9950X）的三分之一；有 learner 侧 CUDA 图之后，两台机器上 host 每迭代剩余的工作量都少于 GPU 的时间，迭代时间由 GPU 决定。
 
 ![训练曲线（3 seeds 逐迭代均值，RTX 4090 与 RTX 5090）](docs/assets/graph8k_curves.png)
+
+同一默认配方也可以把物理放在主机 CPU 上：`task=g1_super_mimic/mujoco` 和 `task=g1_super_mimic/motrix` 用 CPU 上的 MuJoCo 或 Motrix 推进 4096 个环境，env 张量和 learner 仍在 GPU 上，因此上面的 learner 侧 CUDA 图保持开启。每行为单 seed，一张 RTX 4090、Ryzen 9 9950X 主机；评估方式与时间口径同上：
+
+| 默认配方（8000 轮） | 物理 | GPU | norm return | 帧加权 | 失败段 | 成功率 | 训练时间（不含一次性编译） |
+|---|---|---|---:|---:|---:|---:|---:|
+| `task=g1_super_mimic/mujoco` | MuJoCo（CPU） | 1× RTX 4090 | **0.9314** | **0.9271** | **195** | **99.85%** | **24.7 分钟** |
+| `task=g1_super_mimic/motrix` | Motrix（CPU） | 1× RTX 4090 | **0.9303** | **0.9260** | **266** | **99.79%** | **23.4 分钟** |
+
+稳态吞吐约 5.4 it/s（MuJoCo）和 5.7 it/s（Motrix），GPU 约有一半时间在忙。上方对比图还列有这两个后端早先在 MI300X（Xeon 8568Y+ 主机）和 M5 Ultra 上的单 seed 结果，测于 #72 和 #74 之前的 main。
 
 ## 测试
 
