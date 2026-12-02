@@ -1,6 +1,6 @@
 """Differentiable heads of the G1 SuperMimic task: observations, goals, rewards, terminations.
 
-The task state is the floating-base state of :class:`unisupermimic.codec.FloatingBaseCodec`
+The task state is the floating-base state of :class:`unisupermimic.contracts.codec.FloatingBaseCodec`
 with the 29 G1 joints; the auxiliary tensor ``f`` is the reference motion frame.
 """
 
@@ -12,9 +12,9 @@ from typing import Literal, overload
 
 import torch
 
-from unisupermimic.codec import FloatingBaseCodec, FloatingBaseState, invariant_features
 from unisupermimic.contracts import MdpBase, TensorSpec
-from unisupermimic.geometry import mat_to_6d, matmul, matvec, rot_angle_sq, yaw_mat
+from unisupermimic.contracts.codec import FloatingBaseCodec, FloatingBaseState, invariant_features
+from unisupermimic.contracts.geometry import mat_to_6d, matmul, matvec, rot_angle_sq, yaw_mat
 
 from .kinematics import G1Kinematics
 from .motion import CONTROL_DT, MotionLib

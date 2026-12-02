@@ -61,7 +61,7 @@ root rotation follow a trapezoidal velocity drift plus a learned residual.
 functions as free helpers for task code.
 
 The rotation primitives the codecs use (`quat_to_mat`, `so3_exp`, `so3_log`,
-`yaw_mat`, `matmul`, `matvec`, ...) live in `unisupermimic.geometry`.
+`yaw_mat`, `matmul`, `matvec`, ...) live in `unisupermimic.contracts.geometry`.
 
 ### MDP heads
 
@@ -276,7 +276,12 @@ make test-all     # also the production backend tests of the application
 ```
 
 The library's tests live in `tests/` on a small fake task (`tests/fakes.py`);
-the application's in `tasks/g1_super_mimic/tests/`. The library's modules are
-flat and import each other through the `unisupermimic.` prefix only, so the
-package can move under `unilab.rl.algos.supermimic` with a prefix rename when
-UniLab takes the algorithm in.
+the application's in `tasks/g1_super_mimic/tests/`. The library is layered into
+three sub-packages, each importing only from the layers below it (a test pins
+this): `unisupermimic.contracts` (what a task injects: `schema`, `codec`,
+`geometry`, `mdp`, `env`), `unisupermimic.models` (`networks`, `optim`) and
+`unisupermimic.training` (`learner`, `sink`, `replay`, `graphs`, `logger`),
+beside the top-level `config` and `inference` modules. Modules import each
+other through the `unisupermimic.` prefix only, so the package can move under
+`unilab.rl.algos.supermimic` with a prefix rename when UniLab takes the
+algorithm in.

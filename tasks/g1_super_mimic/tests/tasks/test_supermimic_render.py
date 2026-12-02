@@ -54,8 +54,8 @@ def test_comparison_frame_preserves_shape_and_adds_labels() -> None:
 def test_rollout_qpos_trims_continuous_rollout(monkeypatch) -> None:
     from types import SimpleNamespace
 
-    from unisupermimic.codec import FloatingBaseCodec
     from unisupermimic.contracts import TensorSpec
+    from unisupermimic.contracts.codec import FloatingBaseCodec
 
     num_frames = 200
     root_p = torch.zeros(num_frames, 3)

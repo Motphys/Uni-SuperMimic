@@ -50,7 +50,8 @@ jobs:
           wheel = glob.glob('dist/*.whl')[0]
           names = set(zipfile.ZipFile(wheel).namelist())
           assert 'unisupermimic/py.typed' in names, 'py.typed missing'
-          assert 'unisupermimic/learner.py' in names, 'library modules missing'
+          for entry in ('unisupermimic/training/learner.py', 'unisupermimic/contracts/schema.py', 'unisupermimic/models/__init__.py'):
+              assert entry in names, f'library modules missing: {entry}'
           stray = sorted(n for n in names if 'unisupermimic_g1' in n or '/tasks/' in n or '/conf/' in n)
           assert not stray, f'application files in the library wheel: {stray}'
           print('wheel payload ok:', wheel)

@@ -14,14 +14,13 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass
 from functools import partial
 from pathlib import Path
-from typing import Any, Protocol, TypeVar, cast
+from typing import Any, TypeVar, cast
 
 import torch
 import torch.nn as nn
 from torch.optim.swa_utils import AveragedModel, get_ema_multi_avg_fn
 from unilab.base.contracts.env import EnvProtocol
 
-from unisupermimic.codec import StateCodec
 from unisupermimic.config import RunConfig, SuperMimicConfig
 from unisupermimic.contracts import (
     STATE_KEY,
@@ -42,11 +41,17 @@ from unisupermimic.contracts import (
     transition_record_schema,
     validate_record,
 )
-from unisupermimic.cuda_graph import CapturedUpdate, cumprod_without_host_sync, snapshot_tensors
-from unisupermimic.networks import Critic, Policy, WorldModel, run_mlp
-from unisupermimic.observation import ObservationHistory
-from unisupermimic.optim import MuonAdam
-from unisupermimic.replay import ReplayBuffer
+from unisupermimic.contracts.codec import StateCodec
+from unisupermimic.inference import ObservationHistory
+from unisupermimic.models.networks import Critic, Policy, WorldModel, run_mlp
+from unisupermimic.models.optim import MuonAdam
+from unisupermimic.training.graphs import (
+    CapturedUpdate,
+    cumprod_without_host_sync,
+    snapshot_tensors,
+)
+from unisupermimic.training.replay import ReplayBuffer
+from unisupermimic.training.sink import IterationReport, LogPeriod, SilentSink, TrainingSink
 
 CHECKPOINT_FORMAT = 2
 ALGORITHM = "supermimic"
@@ -66,94 +71,6 @@ COLLECT_STAT_NAMES = ("sim_rew", "ep_len", "ep_ret_norm", "term_frac")
 # boundary (~32x4096 rollout); chunk the geometry-heavy reward/critic inputs
 # there. Other backends keep a single fused call so their hot path is unchanged.
 _SAFE_GEOMETRY_BATCH = 4096 if getattr(torch.version, "hip", None) is not None else 0
-
-
-@dataclass(frozen=True)
-class LogPeriod:
-    """Means over one ``RunConfig.log_every`` period, closed by the report that carries it."""
-
-    metric_means: dict[str, float]
-    collect_means: dict[str, float]
-    iterations_per_second: float
-
-
-@dataclass(frozen=True)
-class IterationReport:
-    """One completed iteration, delivered by :meth:`SuperMimicLearner.train`."""
-
-    iteration: int
-    wall_time: float
-    sim_steps: int
-    collect_steps: int
-    learning_rate: float
-    metrics: dict[str, float]
-    policy_updated: bool
-    collect: dict[str, float | None]
-    exam_fail_ema: float | None
-    collect_time: float
-    learn_time: float
-    iteration_time: float
-    period: LogPeriod | None
-
-
-class TrainingSink(Protocol):
-    """What :meth:`SuperMimicLearner.train` reports to; logging and file output live here."""
-
-    def start(
-        self, run: RunConfig, *, num_envs: int, start_iteration: int, wm_only_iterations: int
-    ) -> None:
-        """A run over ``num_envs`` environments starts at ``start_iteration``."""
-        ...
-
-    def on_status(self, status: str) -> None:
-        """Report a human-readable status line."""
-
-    def on_warmup_done(self) -> None:
-        """The warm-up collection is over; the measured training window starts."""
-        ...
-
-    def on_iteration(self, report: IterationReport) -> None:
-        """Report one completed iteration (its metrics are on the host)."""
-
-    def on_checkpoint(self, path: Path) -> None:
-        """Report the path of a checkpoint that was just written."""
-
-    def finish(self) -> None:
-        """The run ended normally."""
-
-    def close(self) -> None:
-        """Release the sink's resources; also called when the run raised."""
-
-
-class SilentSink:
-    """A sink that reports nothing; the default of :meth:`SuperMimicLearner.train`."""
-
-    def start(
-        self, run: RunConfig, *, num_envs: int, start_iteration: int, wm_only_iterations: int
-    ) -> None:
-        """Accept the run description."""
-        del run, num_envs, start_iteration, wm_only_iterations
-
-    def on_status(self, status: str) -> None:
-        """Ignore the status."""
-        del status
-
-    def on_warmup_done(self) -> None:
-        """Ignore the warm-up end."""
-
-    def on_iteration(self, report: IterationReport) -> None:
-        """Ignore the report."""
-        del report
-
-    def on_checkpoint(self, path: Path) -> None:
-        """Ignore the checkpoint."""
-        del path
-
-    def finish(self) -> None:
-        """Do nothing."""
-
-    def close(self) -> None:
-        """Do nothing."""
 
 
 def _empty_stats() -> dict[str, list[torch.Tensor | float]]:
@@ -257,7 +174,7 @@ class SuperMimicLearner:
     ``checkpoint_dir`` is where :meth:`save` writes checkpoints. ``device``
     moves the learner off the environment device (the learner then works on a
     copy of the MDP and bridges tensors at the environment boundary). ``actor``
-    replaces the default :class:`~unisupermimic.networks.Policy`. ``seed``
+    replaces the default :class:`~unisupermimic.models.networks.Policy`. ``seed``
     seeds the global torch generators right before the networks are built; the
     learner draws all its random numbers from them, so seed the environment
     before and pass the same ``seed`` here for a reproducible run.
@@ -2151,10 +2068,6 @@ __all__ = [
     "ALGORITHM",
     "CHECKPOINT_FORMAT",
     "COLLECT_STAT_NAMES",
-    "IterationReport",
-    "LogPeriod",
     "METRIC_NAMES",
-    "SilentSink",
     "SuperMimicLearner",
-    "TrainingSink",
 ]

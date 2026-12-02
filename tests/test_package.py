@@ -31,6 +31,8 @@ FORBIDDEN_IMPORTS = (
     "omegaconf",
     "unisupermimic_g1",
 )
+# The library's sub-packages, bottom first: a layer imports only from the layers before it.
+LAYERS = ("contracts", "models", "training")
 
 
 def _imports(path: Path) -> set[str]:
@@ -73,20 +75,37 @@ def test_every_public_name_resolves_and_unknown_names_fail() -> None:
         if name == "__version__":
             continue
         assert getattr(unisupermimic, name) is not None
-    assert unisupermimic.SuperMimicLearner.__module__ == "unisupermimic.learner"
+    assert unisupermimic.SuperMimicLearner.__module__ == "unisupermimic.training.learner"
     with pytest.raises(AttributeError, match="has no attribute 'NotAThing'"):
         unisupermimic.NotAThing  # noqa: B018
     assert sorted(unisupermimic.__all__) == dir(unisupermimic)
 
 
+def test_sub_packages_depend_downwards_only() -> None:
+    """The layers are ``contracts`` <- ``models`` <- ``training``: a layer imports only below it."""
+    violations = []
+    for path in sorted(PACKAGE.rglob("*.py")):
+        parts = path.relative_to(PACKAGE).with_suffix("").parts
+        if len(parts) < 2:
+            continue  # the facade, the configuration and the inference module sit above the layers
+        layer = parts[0]
+        for module in _imports(path):
+            if not module.startswith("unisupermimic."):
+                continue
+            target = module.split(".")[1]
+            if target in LAYERS and LAYERS.index(target) > LAYERS.index(layer):
+                violations.append(("/".join(parts), module))
+    assert violations == [], f"a layer imports from above it: {violations}"
+
+
 def test_library_modules_do_not_import_the_runtime_or_task_code() -> None:
     violations = []
-    for path in sorted(PACKAGE.glob("*.py")):
+    for path in sorted(PACKAGE.rglob("*.py")):
         for module in _imports(path):
             root = module.split(".")[0]
             if module.startswith(FORBIDDEN_IMPORTS) or root in FORBIDDEN_IMPORTS:
                 violations.append((path.name, module))
-            if module.startswith("tensorboard") and path.name != "logging.py":
+            if module.startswith("tensorboard") and path.name != "logger.py":
                 violations.append((path.name, module))
     assert violations == [], f"the library imports beyond its contract: {violations}"
 

@@ -2,7 +2,7 @@
 
 import torch
 
-from unisupermimic.geometry import so3_exp, yaw_mat
+from unisupermimic.contracts.geometry import so3_exp, yaw_mat
 
 
 def test_heading_gradient_remains_bounded_near_vertical() -> None:

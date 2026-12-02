@@ -76,14 +76,23 @@ policy = learner.pi_avg.module  # 部署用的（EMA）策略；codec 与 MDP �
 
 ```text
 src/unisupermimic/                 # 库（PyPI：unisupermimic）
-│   ├── codec.py                   # StateCodec 协议与 FloatingBaseCodec
-│   ├── contracts.py               # 环境/MDP/actor 契约与记录 schema
-│   ├── learner.py                 # SuperMimicLearner：采集、更新、训练循环、检查点
-│   ├── networks.py, optim.py      # 世界模型、策略、critic；MuonAdam
-│   ├── replay.py, cuda_graph.py   # replay buffer；显式 CUDA 图重放
-│   ├── geometry.py                # 批量旋转原语
-│   ├── config.py, logging.py      # SuperMimicConfig、RunConfig；Rich/TensorBoard sink
-│   └── observation.py             # 观测历史与推理 actor
+│   ├── config.py                  # SuperMimicConfig、RunConfig
+│   ├── inference.py               # 观测历史与推理 actor
+│   ├── contracts/                 # 任务注入的契约（汇总导出为 unisupermimic.contracts）
+│   │   ├── schema.py              # 发布的记录、task spec、检查点契约校验
+│   │   ├── codec.py               # StateCodec 协议与 FloatingBaseCodec
+│   │   ├── geometry.py            # codec 用的批量旋转原语
+│   │   ├── mdp.py                 # SuperMimicMdp：可微的任务头
+│   │   └── env.py                 # actor 与环境协议（含 exams）
+│   ├── models/                    # learner 的网络与优化器
+│   │   ├── networks.py            # 世界模型、策略、critic、running normalization
+│   │   └── optim.py               # MuonAdam
+│   └── training/                  # learner 及其训练组件
+│       ├── learner.py             # SuperMimicLearner：采集、更新、训练循环、检查点
+│       ├── sink.py                # TrainingSink 协议与 IterationReport
+│       ├── replay.py              # 常驻设备的 replay buffer
+│       ├── graphs.py              # 显式 CUDA 图重放
+│       └── logger.py              # SuperMimicLogger：Rich / TensorBoard / CSV sink
 tests/                             # 库的测试（假任务、CUDA 图、检查点）
 tasks/g1_super_mimic/              # G1 应用（发行版：unisupermimic-g1）
 │   ├── src/unisupermimic_g1/

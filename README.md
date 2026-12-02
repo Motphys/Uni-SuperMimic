@@ -76,14 +76,23 @@ The contract, the configuration and the checkpoint format are documented in [doc
 
 ```text
 src/unisupermimic/                 # the library (PyPI: unisupermimic)
-│   ├── codec.py                   # StateCodec protocol and FloatingBaseCodec
-│   ├── contracts.py               # The env/MDP/actor contract and record schemas
-│   ├── learner.py                 # SuperMimicLearner: collect, updates, train loop, checkpoints
-│   ├── networks.py, optim.py      # World model, policy, critic; MuonAdam
-│   ├── replay.py, cuda_graph.py   # Replay buffer; explicit CUDA-graph replay
-│   ├── geometry.py                # Batched rotation primitives
-│   ├── config.py, logging.py      # SuperMimicConfig, RunConfig; the Rich/TensorBoard sink
-│   └── observation.py             # Observation histories and the inference actor
+│   ├── config.py                  # SuperMimicConfig, RunConfig
+│   ├── inference.py               # Observation histories and the inference actor
+│   ├── contracts/                 # what a task injects (re-exported as unisupermimic.contracts)
+│   │   ├── schema.py              # Published records, task spec, checkpoint contract checks
+│   │   ├── codec.py               # StateCodec protocol and FloatingBaseCodec
+│   │   ├── geometry.py            # Batched rotation primitives for codecs
+│   │   ├── mdp.py                 # SuperMimicMdp: the differentiable task heads
+│   │   └── env.py                 # Actor and environment protocols (exams included)
+│   ├── models/                    # the learner's networks and their optimizer
+│   │   ├── networks.py            # World model, policy, critic, running normalization
+│   │   └── optim.py               # MuonAdam
+│   └── training/                  # the learner and what it trains with
+│       ├── learner.py             # SuperMimicLearner: collect, updates, train loop, checkpoints
+│       ├── sink.py                # TrainingSink protocol and IterationReport
+│       ├── replay.py              # Device-resident replay buffer
+│       ├── graphs.py              # Explicit CUDA-graph replay
+│       └── logger.py              # SuperMimicLogger: the Rich / TensorBoard / CSV sink
 tests/                             # library tests (fake task, graphs, checkpoints)
 tasks/g1_super_mimic/              # the G1 application (distribution: unisupermimic-g1)
 │   ├── src/unisupermimic_g1/

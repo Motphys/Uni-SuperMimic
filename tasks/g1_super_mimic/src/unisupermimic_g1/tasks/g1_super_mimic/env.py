@@ -17,8 +17,8 @@ from unilab.envs.manager_based_rl_env import ManagerBasedRlEnv, ManagerBasedRlEn
 from unisim.backend.base import SimBackend
 from unisim.backend.mujoco.backend import MuJoCoBackend
 
-from unisupermimic.codec import FloatingBaseState
 from unisupermimic.contracts import STATE_KEY, TRANSITION_KEY, SuperMimicMdp
+from unisupermimic.contracts.codec import FloatingBaseState
 
 from .manager_terms import (
     SuperMimicCommand,

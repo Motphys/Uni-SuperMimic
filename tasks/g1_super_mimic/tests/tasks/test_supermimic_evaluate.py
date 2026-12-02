@@ -14,9 +14,9 @@ import torch
 from omegaconf import OmegaConf
 
 import unisupermimic_g1.tasks.g1_super_mimic.evaluate as supermimic_evaluate
-from unisupermimic.codec import FloatingBaseCodec
 from unisupermimic.contracts import STATE_KEY, TRANSITION_KEY, TensorSpec, task_spec
-from unisupermimic.learner import ALGORITHM, CHECKPOINT_FORMAT
+from unisupermimic.contracts.codec import FloatingBaseCodec
+from unisupermimic.training.learner import ALGORITHM, CHECKPOINT_FORMAT
 from unisupermimic_g1.tasks.g1_super_mimic.evaluate import EVAL_CSV_FIELDS
 
 

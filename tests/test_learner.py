@@ -34,7 +34,7 @@ from unisupermimic import (
     SuperMimicLearner,
     SuperMimicLogger,
 )
-from unisupermimic.logging import TRAIN_LOG_NAME
+from unisupermimic.training.logger import TRAIN_LOG_NAME
 
 SEED = 0
 

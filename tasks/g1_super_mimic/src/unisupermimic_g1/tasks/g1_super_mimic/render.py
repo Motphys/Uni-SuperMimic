@@ -13,8 +13,8 @@ import numpy as np
 import torch
 
 from unisupermimic.contracts import STATE_KEY, TRANSITION_KEY
-from unisupermimic.geometry import mat_to_quat
-from unisupermimic.observation import ActorRunner
+from unisupermimic.contracts.geometry import mat_to_quat
+from unisupermimic.inference import ActorRunner
 from unisupermimic_g1.tasks.g1_super_mimic.env import SUPPORTED_BACKENDS
 from unisupermimic_g1.tasks.g1_super_mimic.evaluate import load_policy, make_eval_env
 from unisupermimic_g1.tasks.g1_super_mimic.mdp import MDP

@@ -14,7 +14,7 @@ from typing import Any, Protocol, TypeVar
 
 import torch
 
-from unisupermimic.geometry import (
+from unisupermimic.contracts.geometry import (
     mat_to_6d,
     mat_to_quat,
     matmul,

@@ -26,8 +26,8 @@ from tests.fakes import (
     make_run,
 )
 from unisupermimic import SuperMimicConfig, SuperMimicLearner, SuperMimicLogger
-from unisupermimic import learner as learner_module
-from unisupermimic.logging import TRAIN_LOG_NAME
+from unisupermimic.training import learner as learner_module
+from unisupermimic.training.logger import TRAIN_LOG_NAME
 
 _CSV_STATS = ("sim_rew", "ep_len", "ep_ret_norm", "term_frac")
 _STAT_KEYS = _CSV_STATS + ("exam_survival",)
