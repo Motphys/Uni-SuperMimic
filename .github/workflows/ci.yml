@@ -12,9 +12,6 @@ concurrency:
 permissions:
   contents: read
 
-env:
-  UV_FROZEN: "1"
-
 jobs:
   library:
     name: Library checks and tests (CPU)
@@ -22,7 +19,6 @@ jobs:
     runs-on: ubuntu-latest
     env:
       CUDA_VISIBLE_DEVICES: ""
-      UV_NO_SYNC: "1"
     strategy:
       fail-fast: false
       matrix:
@@ -34,11 +30,8 @@ jobs:
       - uses: astral-sh/setup-uv@v8.0.0
         with:
           enable-cache: true
-      - name: Install the library and the development tools on a CPU torch
-        run: uv sync --no-group app --extra tensorboard --torch-backend cpu --python ${{ matrix.python }}
-        env:
-          UV_NO_SYNC: ""
-          UV_FROZEN: ""
+      - name: Install the library and the development tools on the CPU build of torch
+        run: tools/ci_env.sh ${{ matrix.python }} --no-group app --extra tensorboard
       - name: Format, lint, types and docstrings
         run: |
           uv run --no-sync ruff check src tests tools tasks/g1_super_mimic
@@ -69,7 +62,6 @@ jobs:
     runs-on: ubuntu-latest
     env:
       CUDA_VISIBLE_DEVICES: ""
-      UV_NO_SYNC: "1"
     steps:
       - uses: actions/checkout@v6.0.2
         with:
@@ -77,10 +69,8 @@ jobs:
       - uses: astral-sh/setup-uv@v8.0.0
         with:
           enable-cache: true
-      - name: Install the workspace from the lockfile
-        run: uv sync --locked
-        env:
-          UV_NO_SYNC: ""
+      - name: Install the workspace on the CPU build of torch
+        run: tools/ci_env.sh 3.12 --editable tasks/g1_super_mimic
       - name: Application types
         run: |
           uv run --no-sync mypy tasks/g1_super_mimic/src/unisupermimic_g1
