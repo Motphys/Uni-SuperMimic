@@ -22,7 +22,7 @@ UniSuperMimic brings [SuperMimic](https://supermimic.github.io) to **UniLab** in
 
 - **BONES-SEED at scale**: download, convert, filter, pack, train on, and deterministically evaluate a 129,487-clip / 47.3M-frame motion library from one repository.
 - **Graph-captured fixed-shape autoreset**: unilab 1.6.4 pins body-packet storage across resets and publishes caller-owned step outputs, so the reset segment runs as a replayed CUDA graph — the default 8,000-iteration BONES-SEED recipe trains in **about 15 minutes on one RTX 4090** or **about 14 minutes on one RTX 5090**, one-off compilation excluded (mean of 3 seeds per GPU: 0.9313 and 0.9300 full-library norm return, 99.8% clip success rate).
-- **Single-GPU efficiency**: mjwarp, MuJoCo, and Motrix all support an efficient one-GPU workflow; learner throughput reaches ~8.8 it/s on one RTX 4090 and ~9.7 it/s on one RTX 5090 with the graph-captured autoreset chain and the learner-side CUDA graphs.
+- **Single-GPU efficiency**: mjwarp, MuJoCo, and Motrix all support an efficient one-GPU workflow; learner throughput reaches ~8.8 it/s on one RTX 4090 and ~9.7 it/s on one RTX 5090 with the graph-captured autoreset chain and the learner-side CUDA graphs. With the physics on the host CPU instead (MuJoCo or Motrix, Ryzen 9 9950X), the same recipe still trains in **about 24 minutes on one RTX 4090**.
 - **Three simulation backends**: switch between mjwarp, MuJoCo, and Motrix without changing the policy or dataset configuration.
 
 <p align="center">
@@ -35,7 +35,7 @@ UniSuperMimic brings [SuperMimic](https://supermimic.github.io) to **UniLab** in
   <img src="docs/assets/time_comparison.png" alt="Training wall-clock time versus reported tracking score across SuperMimic projects" width="95%">
 </p>
 
-<p align="center"><em>Training wall-clock time to the reported result, with each project's reported tracking score (log-scale time axis). The UniSuperMimic rows run the same default recipe on different hardware and simulation backends (the RTX 4090 and RTX 5090 rows are 3-seed means, the others single seed); MuJoCo and Motrix simulate on the CPU with the learner on the GPU; UniSuperMimic training times exclude one-off compilation. Historical runs and ablations are archived in <a href="docs/results_history.md">docs/results_history.md</a>.</em></p>
+<p align="center"><em>Training wall-clock time to the reported result, with each project's reported tracking score (log-scale time axis). The UniSuperMimic rows run the same default recipe on different hardware and simulation backends (the mjwarp rows on RTX 4090 and RTX 5090 are 3-seed means, the others single seed); MuJoCo and Motrix simulate on the CPU with the learner on the GPU; UniSuperMimic training times exclude one-off compilation. Historical runs and ablations are archived in <a href="docs/results_history.md">docs/results_history.md</a>.</em></p>
 
 Paper: [*SuperMimic: Scaling Humanoid Whole-Body Control with One Differentiable World Model*](https://arxiv.org/abs/2610.28480), Qiayuan Liao et al.
 
@@ -316,6 +316,14 @@ Steady-state learner throughput is ~8.8 it/s on one RTX 4090 and ~9.7 it/s on on
 
 ![Training curves, per-iteration mean of 3 seeds, RTX 4090 vs RTX 5090](docs/assets/graph8k_curves.png)
 
+The same default recipe also runs with the physics on the host CPU: `task=g1_super_mimic/mujoco` and `task=g1_super_mimic/motrix` step the 4096 environments with MuJoCo or Motrix on the CPU while the environment tensors and the learner stay on the GPU, so the learner-side CUDA graphs above remain on. Single seed on one RTX 4090 with a Ryzen 9 9950X host; same evaluation and time convention as above:
+
+| default recipe (8000 iterations) | physics | GPU | norm return | frame-weighted | failed clips | success rate | training time (compile excluded) |
+|---|---|---|---:|---:|---:|---:|---:|
+| `task=g1_super_mimic/mujoco` | MuJoCo (CPU) | 1× RTX 4090 | **0.9314** | **0.9271** | **195** | **99.85%** | **24.7 min** |
+| `task=g1_super_mimic/motrix` | Motrix (CPU) | 1× RTX 4090 | **0.9303** | **0.9260** | **266** | **99.79%** | **23.4 min** |
+
+Steady-state throughput is ~5.4 it/s (MuJoCo) and ~5.7 it/s (Motrix), with the GPU busy about half of the time. The comparison figure above also lists earlier single-seed runs of both backends on MI300X (Xeon 8568Y+ host) and M5 Ultra, measured on main before #72 and #74.
 
 ## Tests
 
