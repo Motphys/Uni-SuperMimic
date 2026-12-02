@@ -5,6 +5,11 @@ normalizers and other non-float buffers are taken from the last checkpoint.
 The evaluator reads the output like any checkpoint (a run_config.json copy is
 placed next to it).
 
+The learner's format-2 checkpoints carry the deployed policy under
+``models["policy"]`` (``SuperMimicLearner.state_dict``); the earlier format-1
+releases stored it under ``pi``. Both are read, and the output keeps the layout
+of the checkpoints it averaged.
+
     uv run python tools/avg_ckpt.py --run_dir logs/lra8k_seed0 \
         --ckpts 6000,6500,7000,7500,8000 --out_dir logs/lra8k_seed0/avg
 """
@@ -18,6 +23,22 @@ from pathlib import Path
 
 import torch
 
+from unisupermimic.learner import ALGORITHM, CHECKPOINT_FORMAT
+
+
+def deployed_policy(checkpoint: dict) -> dict:
+    """Return the state dict of the deployed policy: ``models["policy"]`` (format 2) or ``pi``."""
+    if checkpoint.get("format") == CHECKPOINT_FORMAT:
+        return checkpoint["models"]["policy"]
+    return checkpoint["pi"]
+
+
+def _load(path: Path) -> dict:
+    checkpoint = torch.load(path, map_location="cpu", weights_only=True)
+    if checkpoint.get("format") == CHECKPOINT_FORMAT and checkpoint.get("algorithm") != ALGORITHM:
+        raise SystemExit(f"not a SuperMimic checkpoint: {path}")
+    return checkpoint
+
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
@@ -30,22 +51,20 @@ def main() -> None:
     out_dir = args.out_dir
     if out_dir.exists():
         raise SystemExit(f"output directory already exists: {out_dir}")
-    checkpoints = [
-        torch.load(run_dir / f"ckpt_{it:06d}.pt", map_location="cpu", weights_only=True)
-        for it in its
-    ]
+    checkpoints = [_load(run_dir / f"ckpt_{it:06d}.pt") for it in its]
     last = checkpoints[-1]
+    deployed = deployed_policy(last)
 
     def keep(key: str) -> bool:
-        return ("_norm." in key) or not torch.is_floating_point(last["pi"][key])
+        return ("_norm." in key) or not torch.is_floating_point(deployed[key])
 
     averaged: dict[str, torch.Tensor] = {}
-    for key, value in last["pi"].items():
+    for key, value in deployed.items():
         if keep(key):
             averaged[key] = value.clone()
         else:
             averaged[key] = (
-                torch.stack([c["pi"][key].float() for c in checkpoints])
+                torch.stack([deployed_policy(c)[key].float() for c in checkpoints])
                 .mean(0)
                 .to(value.dtype)
             )
@@ -54,7 +73,18 @@ def main() -> None:
         source = run_dir / snapshot_name
         if source.is_file():
             shutil.copy(source, out_dir / snapshot_name)
-    out = dict(last, pi=averaged, averaged_from=its, averaged_run=str(run_dir))
+    if last.get("format") == CHECKPOINT_FORMAT:
+        # The averaged weights are the deployed policy; everything else (the live
+        # policy, the world model, the critic, the run metadata) comes from the last
+        # checkpoint as before.
+        out = dict(
+            last,
+            models={**last["models"], "policy": averaged},
+            averaged_from=its,
+            averaged_run=str(run_dir),
+        )
+    else:
+        out = dict(last, pi=averaged, averaged_from=its, averaged_run=str(run_dir))
     torch.save(out, out_dir / f"ckpt_{its[-1]:06d}.pt")
     with (out_dir / "avg_info.json").open("w", encoding="utf-8") as stream:
         json.dump(

@@ -1,18 +1,22 @@
 <h1 align="center">UniSuperMimic</h1>
 
-<h3 align="center">SuperMimic reproduction on UniLab</h3>
+<h3 align="center">SuperMimic for UniLab: the learner as a library, and the G1 reference application</h3>
 
 <p align="center">Languages: English | <a href="README_zh.md">简体中文</a></p>
 
 <p align="center">
   <a href="https://arxiv.org/abs/2610.28480"><img src="https://img.shields.io/badge/paper-arXiv--2610.28480-red" alt="Paper"></a>
+  <a href="https://pypi.org/project/unisupermimic/"><img src="https://img.shields.io/pypi/v/unisupermimic" alt="unisupermimic on PyPI"></a>
   <a href="https://pypi.org/project/unilab/"><img src="https://img.shields.io/pypi/v/unilab" alt="UniLab PyPI"></a>
   <a href="#results"><img src="https://img.shields.io/badge/BONES--SEED-129%2C487%20clips-blue" alt="BONES-SEED: 129,487 clips"></a>
   <a href="#results"><img src="https://img.shields.io/badge/single%20GPU-%7E15%20min-green" alt="Single GPU: about 15 minutes"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="Apache-2.0 License"></a>
 </p>
 
-UniSuperMimic is an independent downstream reproduction of [SuperMimic](https://supermimic.github.io) on **UniLab** for Unitree G1 whole-body tracking, with **mjwarp, MuJoCo, and Motrix** backends. It includes a differentiable world model, a goal-conditioned policy, a Manager-Based task, pipelines for the 40-clip LAFAN1 set and the 129,487-clip BONES-SEED compact library, and entry points for training and deterministic full-library evaluation.
+UniSuperMimic brings [SuperMimic](https://supermimic.github.io) to **UniLab** in two parts:
+
+- **`unisupermimic`**, a pip-installable library holding the learner: one differentiable world model, imagination, a critic and a policy, with the whole training loop — CUDA-graph replay of every update, device-side statistics, asynchronous metric reads, checkpoints. Any task that provides the contract trains on it; the task decides the state layout, the differentiable reward and the goal.
+- **The G1 reference application** (`tasks/g1_super_mimic`, distribution `unisupermimic-g1`): Unitree G1 whole-body tracking with **mjwarp, MuJoCo, and Motrix** backends, pipelines for the 40-clip LAFAN1 set and the 129,487-clip BONES-SEED compact library, and entry points for training and deterministic full-library evaluation. It is the library's first customer and its acceptance test.
 
 ### Highlights
 
@@ -33,36 +37,72 @@ UniSuperMimic is an independent downstream reproduction of [SuperMimic](https://
 
 <p align="center"><em>Training wall-clock time to the reported result, with each project's reported tracking score (log-scale time axis). The UniSuperMimic rows run the same default recipe on different hardware and simulation backends (the RTX 4090 and RTX 5090 rows are 3-seed means, the others single seed); MuJoCo and Motrix simulate on the CPU with the learner on the GPU; UniSuperMimic training times exclude one-off compilation. Historical runs and ablations are archived in <a href="docs/results_history.md">docs/results_history.md</a>.</em></p>
 
-Paper: [*SuperMimic: Scaling Humanoid Whole-Body Control with One Differentiable World Model*](https://arxiv.org/abs/2610.28480), Qiayuan Liao et al. The implementation references `supermimic_vibed` and depends on PyPI `unilab`.
+Paper: [*SuperMimic: Scaling Humanoid Whole-Body Control with One Differentiable World Model*](https://arxiv.org/abs/2610.28480), Qiayuan Liao et al.
+
+## The Library
+
+```bash
+pip install unisupermimic              # the learner: torch and UniLab's env contract
+pip install "unisupermimic[tensorboard]"  # plus the reference training sink
+```
+
+A task owns everything that makes it a task and injects it into the learner:
+
+- a **state codec**: how its state is flattened, featured, differenced and integrated (`FloatingBaseCodec` covers any floating-base robot; another layout brings its own);
+- its **MDP heads**: the differentiable observation, goal, reward, soft termination and critic features, evaluated on real and imagined states alike;
+- an **environment** that publishes the learner's records each step under two `info` keys; the actor (policy network) can be replaced as well.
+
+```python
+from unisupermimic import FloatingBaseCodec, RunConfig, SuperMimicConfig, SuperMimicLearner, SuperMimicLogger
+from unisupermimic.contracts import MdpBase
+
+class TrackingMdp(MdpBase):  # the task's differentiable heads over a floating-base state
+    uses_previous_action = True
+    def __init__(self):
+        self.codec = FloatingBaseCodec(num_joints=29, structured=True)
+        ...
+    def reward(self, state, aux, action, previous_action): ...
+    def soft_termination(self, state, aux): ...
+
+# env: a UniLab tensor env publishing info["supermimic_state"] and info["supermimic"]
+learner = SuperMimicLearner(env, SuperMimicConfig(horizon=32, pi_ema=0.995), "runs/track", seed=0)
+learner.train(run=RunConfig(iterations=8000), sink=SuperMimicLogger(env_name="G1", num_envs=env.num_envs, log_dir="runs/track"))
+policy = learner.pi_avg.module  # the deployed (EMA) policy; the codec and MDP replay it
+```
+
+The contract, the configuration and the checkpoint format are documented in [docs/library.md](docs/library.md); the G1 application under `tasks/g1_super_mimic` is a complete, commented example.
 
 ## Repository Structure
 
 ```text
-unisupermimic/
-├── src/unisupermimic/
-│   ├── rl/
-│   │   ├── algos/supermimic/       # World model, policy, critic, replay, and learner
-│   │   └── contracts/supermimic.py # Environment/algorithm tensor contract
-│   ├── tasks/motion_tracking/g1/supermimic/
-│   │   ├── env.py                  # Manager-Based environment and backend factory
-│   │   ├── manager_terms.py        # Command/action/observation/event/reward terms
-│   │   ├── motion.py, mdp.py       # Motion library and differentiable MDP
-│   │   ├── evaluate.py             # Deterministic full-clip evaluation from frame zero
-│   │   ├── render.py               # Policy rollout and reference-motion comparison video
-│   │   └── registry.py             # G1SuperMimic registration
-│   ├── scripts/train_supermimic.py # Training, resume, and evaluation entry point
-│   ├── conf/supermimic/            # Hydra configuration
-│   ├── data/boneseed.py            # BONES-SEED download/convert/filter/pack CLI
-│   ├── assets/robots/g1/           # G1 MJCF; meshes/URDF are downloaded and untracked
-│   ├── assets/motions/             # LAFAN1 CSV files, downloaded and untracked
-│   └── sim2sim.py                  # Policy I/O, network shape, and asset identity checks
-├── docs/assets/                    # Result curves, MP4, and GIF
-├── tools/prepare_supermimic_assets.py
-├── tests/
-├── pyproject.toml, uv.lock
-├── LICENSE, LICENSES/, NOTICE
-└── Makefile
+src/unisupermimic/                 # the library (PyPI: unisupermimic)
+│   ├── codec.py                   # StateCodec protocol and FloatingBaseCodec
+│   ├── contracts.py               # The env/MDP/actor contract and record schemas
+│   ├── learner.py                 # SuperMimicLearner: collect, updates, train loop, checkpoints
+│   ├── networks.py, optim.py      # World model, policy, critic; MuonAdam
+│   ├── replay.py, cuda_graph.py   # Replay buffer; explicit CUDA-graph replay
+│   ├── geometry.py                # Batched rotation primitives
+│   ├── config.py, logging.py      # SuperMimicConfig, RunConfig; the Rich/TensorBoard sink
+│   └── observation.py             # Observation histories and the inference actor
+tests/                             # library tests (fake task, graphs, checkpoints)
+tasks/g1_super_mimic/              # the G1 application (distribution: unisupermimic-g1)
+│   ├── src/unisupermimic_g1/
+│   │   ├── tasks/g1_super_mimic/  # Manager-Based task: command/action/DR terms, MDP heads, FK
+│   │   │                          # environment, evaluation, rendering
+│   │   ├── conf/supermimic/       # Hydra configuration
+│   │   ├── scripts/train_supermimic.py
+│   │   ├── data/boneseed.py       # BONES-SEED download/convert/filter/pack CLI
+│   │   ├── sim2sim.py             # Policy I/O, network shape, and asset identity checks
+│   │   └── assets/robots/g1/      # G1 MJCF; meshes/URDF are downloaded and untracked
+│   └── tests/                     # application tests (task, environments, evaluation)
+docs/                              # Library guide, result curves, MP4, GIF
+tools/                             # Asset preparation, checkpoint averaging, plots
+CHANGELOG.md, LICENSE, LICENSES/, NOTICE, pyproject.toml, uv.lock, Makefile
 ```
+
+## G1 Reference Application
+
+The application below runs from a checkout of this repository, with the library and the application installed together by `uv`.
 
 ## Installation
 
@@ -192,7 +232,7 @@ uv run unisupermimic-train \
   training.log_dir=runs/supermimic_motrix_001
 ```
 
-Use the same `task=g1_super_mimic/<backend>` override when resuming or evaluating a MuJoCo or Motrix run. All three backends apply the same friction, center-of-mass, and joint-offset domain randomization. Use Hydra syntax for other configuration overrides. For a quick smoke run, override options such as `algo.num_envs`, `algo.iterations`, `algo.wm_hidden`, `algo.policy_hidden`, and `algo.compile=false`. See `src/unisupermimic/conf/supermimic/config.yaml` for the complete default configuration.
+Use the same `task=g1_super_mimic/<backend>` override when resuming or evaluating a MuJoCo or Motrix run. All three backends apply the same friction, center-of-mass, and joint-offset domain randomization. Use Hydra syntax for other configuration overrides. For a quick smoke run, override options such as `algo.num_envs`, `algo.iterations`, `algo.wm_hidden`, `algo.policy_hidden`, and `algo.compile=false`. See `tasks/g1_super_mimic/src/unisupermimic_g1/conf/supermimic/config.yaml` for the complete default configuration.
 
 The optimizer remains Adam by default. To use Muon for the hidden weight matrices of the policy and world model (with Adam retained for input/output layers, vectors, normalizers, and the critic), add:
 
@@ -276,15 +316,17 @@ Steady-state learner throughput is ~8.8 it/s on one RTX 4090 and ~9.7 it/s on on
 
 ![Training curves, per-iteration mean of 3 seeds, RTX 4090 vs RTX 5090](docs/assets/graph8k_curves.png)
 
+
 ## Tests
 
 ```bash
-make check       # ruff, mypy, pyright
-make test        # Non-slow tests
-make test-all    # Include production backend slow tests; mjwarp requires CUDA
+make check       # ruff, mypy, pyright (library and application)
+make test        # Unit tests on the available device; CUDA-graph tests need an NVIDIA GPU
+make test-all    # Also the production backend tests (mjwarp, MuJoCo, Motrix)
+make check-docstrings   # The library's docstring gate
 uv run tools/prepare_supermimic_assets.py --validate-only
 ```
 
 ## License
 
-The repository code is released under [Apache-2.0](LICENSE). The reference implementations' MIT licenses and original copyright notices are preserved in [LICENSES/MIT-supermimic.txt](LICENSES/MIT-supermimic.txt) and [LICENSES/MIT-supermimic-reproduced.txt](LICENSES/MIT-supermimic-reproduced.txt); see also [NOTICE](NOTICE). UniLab, UniSim, MuJoCo/mjwarp, MotrixSim, and the datasets retain their respective upstream licenses. This repository does not relicense those external dependencies or downloaded assets.
+The repository code is released under [Apache-2.0](LICENSE). The Newton-Schulz orthogonalization and the learning-rate adjustment of the Muon optimizer follow PyTorch (BSD-3-Clause; `LICENSES/BSD-3-PyTorch.txt`). The reference implementations' MIT licenses and original copyright notices are preserved in `LICENSES/MIT-supermimic.txt` and `LICENSES/MIT-supermimic-reproduced.txt`; see also [NOTICE](NOTICE). UniLab, UniSim, MuJoCo/mjwarp, MotrixSim, and the datasets retain their respective upstream licenses. This repository does not relicense those external dependencies or downloaded assets.

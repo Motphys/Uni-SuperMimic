@@ -2,7 +2,7 @@
 """Download and validate the G1 SuperMimic motion and MJCF assets.
 
 Run from any working directory with:
-    uv run scripts/tools/prepare_supermimic_assets.py
+    uv run tools/prepare_supermimic_assets.py
 
 Use --validate-only to check an existing local asset installation without network access.
 """
@@ -18,7 +18,7 @@ import tempfile
 import xml.etree.ElementTree as ET
 from pathlib import Path, PurePosixPath
 
-from unisupermimic.tasks.motion_tracking.g1.supermimic.robot import (
+from unisupermimic_g1.tasks.g1_super_mimic.robot import (
     COLLISION_GEOM_NAMES,
     DAMPING_RATIO,
     G1_JOINT_NAMES,
@@ -29,12 +29,14 @@ from unisupermimic.tasks.motion_tracking.g1.supermimic.robot import (
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-G1_DIR = REPO_ROOT / "src" / "unisupermimic" / "assets" / "robots" / "g1"
+# The G1 assets belong to the application package (``tasks/g1_super_mimic``).
+APP_ROOT = REPO_ROOT / "tasks" / "g1_super_mimic" / "src" / "unisupermimic_g1"
+G1_DIR = APP_ROOT / "assets" / "robots" / "g1"
 MESH_DIR = G1_DIR / "assets"
 URDF_PATH = MESH_DIR / "supermimic" / "g1_29dof_rev_1_0.urdf"
 ROBOT_XML = G1_DIR / "supermimic.xml"
 SCENE_XML = G1_DIR / "scene_supermimic.xml"
-MOTION_DIR = REPO_ROOT / "src" / "unisupermimic" / "assets" / "motions" / "g1" / "lafan1_supermimic"
+MOTION_DIR = APP_ROOT / "assets" / "motions" / "g1" / "lafan1_supermimic"
 
 REPO_ID = "lvhaidong/LAFAN1_Retargeting_Dataset"
 URDF_REMOTE_PATH = "robot_description/g1/g1_29dof_rev_1_0.urdf"

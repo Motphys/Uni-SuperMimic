@@ -1,0 +1,59 @@
+"""Chunked reward/critic inputs must retain row order and differentiability.
+
+The ROCm workaround chunks the flattened imagination batch at
+``_SAFE_GEOMETRY_BATCH``; these tests force a small chunk size so the chunking
+logic is exercised deterministically on any platform.
+"""
+
+import torch
+
+from unisupermimic import SuperMimicLearner
+from unisupermimic import learner as learner_module
+
+
+def test_reward_batches_chunk_at_4096_without_losing_gradients(monkeypatch) -> None:
+    monkeypatch.setattr(learner_module, "_SAFE_GEOMETRY_BATCH", 4096)
+    learner = object.__new__(SuperMimicLearner)
+    sizes = []
+
+    def reward_fn(state, aux, actions, previous):
+        sizes.append(len(aux["f"]))
+        reward = state[0].square().sum(-1) + aux["f"].float() + (actions - previous).sum(-1)
+        return reward, torch.sigmoid(reward)
+
+    learner._reward_term_fn = reward_fn
+    count = 8197
+    position = torch.arange(count * 3, dtype=torch.float32).reshape(count, 3) / count
+    state = (position.clone().requires_grad_(),) + tuple(position for _ in range(5))
+    aux = {"f": torch.arange(count)}
+    action = position.clone()
+    old = position * 0
+    reward, done = learner._batched_reward_term(state, aux, action, old)
+    expected_reward, expected_done = reward_fn(state, aux, action, old)
+    assert sizes == [4096, 4096, 5, count]
+    assert torch.equal(reward, expected_reward)
+    assert torch.equal(done, expected_done)
+    reward.sum().backward()
+    assert torch.equal(state[0].grad, 2 * state[0].detach())
+
+
+def test_critic_batches_chunk_at_4096_without_losing_gradients(monkeypatch) -> None:
+    monkeypatch.setattr(learner_module, "_SAFE_GEOMETRY_BATCH", 4096)
+    learner = object.__new__(SuperMimicLearner)
+    sizes = []
+
+    def critic_fn(state, aux, context):
+        sizes.append(len(aux["f"]))
+        return torch.cat((state[0].square(), aux["f"][:, None].float(), context), -1)
+
+    learner._critic_input_fn = critic_fn
+    count = 8201
+    position = torch.arange(count * 3, dtype=torch.float32).reshape(count, 3) / count
+    state = (position.clone().requires_grad_(),) + tuple(position for _ in range(5))
+    aux = {"f": torch.arange(count)}
+    context = position[:, :2]
+    output = learner._batched_critic_input(state, aux, context)
+    assert sizes == [4096, 4096, 9]
+    assert torch.equal(output, critic_fn(state, aux, context))
+    output.sum().backward()
+    assert torch.equal(state[0].grad, 2 * state[0].detach())

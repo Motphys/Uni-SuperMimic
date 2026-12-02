@@ -1,14 +1,24 @@
 UniSuperMimic
 Copyright 2026 UniSuperMimic Authors
 
-This repository provides a downstream SuperMimic implementation for UniLab.
-UniLab and UniSim are separate upstream projects licensed under Apache-2.0.
+This repository provides SuperMimic for UniLab: the unisupermimic library and
+the G1 reference application. UniLab and UniSim are separate upstream projects
+licensed under Apache-2.0.
 
 The implementation was developed with reference to the SuperMimic reference
-code in supermimic_vibed, whose MIT license and original copyright notice are
+code in supermimic_vibed (the rotation geometry and the world-model, policy
+and replay skeletons); its MIT license and original copyright notice are
 preserved in LICENSES/MIT-supermimic.txt. The BONES-SEED data pipeline was
 adapted from SuperMimic-Reproduced; its MIT license and copyright notice are
 preserved in LICENSES/MIT-supermimic-reproduced.txt.
+
+The Newton-Schulz orthogonalization and the match_rms_adamw learning-rate
+adjustation in unisupermimic.optim follow PyTorch's torch.optim.Muon
+(Copyright (c) Meta Platforms, Inc. and affiliates), under BSD-3-Clause; the
+license text is preserved in LICENSES/BSD-3-PyTorch.txt.
+
+The training logger in unisupermimic.logging is adapted from UniLab's
+unilab/rl/logging (Apache-2.0).
 
 SuperMimic paper:
 "SuperMimic: Scaling Humanoid Whole-Body Control with One Differentiable

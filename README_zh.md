@@ -1,18 +1,22 @@
 <h1 align="center">UniSuperMimic</h1>
 
-<h3 align="center">基于 UniLab 的 SuperMimic 复现</h3>
+<h3 align="center">面向 UniLab 的 SuperMimic：作为库的 learner，以及 G1 参考应用</h3>
 
 <p align="center">语言：简体中文 | <a href="README.md">English</a></p>
 
 <p align="center">
   <a href="https://arxiv.org/abs/2610.28480"><img src="https://img.shields.io/badge/paper-arXiv--2610.28480-red" alt="论文"></a>
+  <a href="https://pypi.org/project/unisupermimic/"><img src="https://img.shields.io/pypi/v/unisupermimic" alt="PyPI 上的 unisupermimic"></a>
   <a href="https://pypi.org/project/unilab/"><img src="https://img.shields.io/pypi/v/unilab" alt="UniLab PyPI"></a>
   <a href="#结果"><img src="https://img.shields.io/badge/BONES--SEED-129%2C487%20clips-blue" alt="BONES-SEED：129,487 段动作"></a>
   <a href="#结果"><img src="https://img.shields.io/badge/%E5%8D%95%E5%8D%A1-%E7%BA%A615%20%E5%88%86%E9%92%9F-green" alt="单卡：约 15 分钟"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="Apache-2.0 许可"></a>
 </p>
 
-UniSuperMimic 是 [SuperMimic](https://supermimic.github.io) 在 **UniLab** 上的独立下游复现，支持 **mjwarp、MuJoCo 和 Motrix** 后端，面向 Unitree G1 全身运动跟踪。仓库包含可微世界模型、目标条件策略、Manager-Based 任务、覆盖 40 段 LAFAN1 与 129,487 段 BONES-SEED 紧凑动作库的数据管线，以及训练和确定性全库评估入口。
+UniSuperMimic 由两部分组成，把 [SuperMimic](https://supermimic.github.io) 带到 **UniLab** 上：
+
+- **`unisupermimic`**：可通过 pip 安装的库，内容是 learner 本身——一个可微世界模型、想象 rollout、critic 与策略，以及完整的训练循环（每次更新都以 CUDA 图重放、设备端统计、异步读取指标、检查点）。任何满足契约的任务都能在它上面训练；状态布局、可微奖励和目标由任务自己决定。
+- **G1 参考应用**（`tasks/g1_super_mimic`，发行版名 `unisupermimic-g1`）：Unitree G1 全身运动跟踪，支持 **mjwarp、MuJoCo 和 Motrix** 后端，包含覆盖 40 段 LAFAN1 与 129,487 段 BONES-SEED 紧凑动作库的数据管线，以及训练和确定性全库评估入口。它既是这个库的第一个使用者，也是它的验收用例。
 
 ### 特性亮点
 
@@ -33,36 +37,72 @@ UniSuperMimic 是 [SuperMimic](https://supermimic.github.io) 在 **UniLab** 上�
 
 <p align="center"><em>达到报告结果所需的训练墙钟时间（对数时间轴），右侧为各项目报告的跟踪分数。UniSuperMimic 的各行是同一默认配方在不同硬件与仿真后端上的结果（RTX 4090 与 RTX 5090 两行为 3 seeds 均值，其余为单 seed），其中 MuJoCo 与 Motrix 在 CPU 上仿真、learner 在 GPU 上；UniSuperMimic 的训练时间不含一次性编译。历史 run 与消融存档见 <a href="docs/results_history.md">docs/results_history.md</a>（英文）。</em></p>
 
-论文：[*SuperMimic: Scaling Humanoid Whole-Body Control with One Differentiable World Model*](https://arxiv.org/abs/2610.28480)，Qiayuan Liao 等。实现参考 `supermimic_vibed`，上游依赖为 PyPI `unilab`。
+论文：[*SuperMimic: Scaling Humanoid Whole-Body Control with One Differentiable World Model*](https://arxiv.org/abs/2610.28480)，Qiayuan Liao 等。
+
+## 库
+
+```bash
+pip install unisupermimic                    # learner：torch 与 UniLab 的环境契约
+pip install "unisupermimic[tensorboard]"     # 再加上参考的训练日志 sink
+```
+
+任务拥有让自己成为任务的一切，并把它们注入 learner：
+
+- **状态编解码器**：状态如何展平、取特征、做差分和积分（`FloatingBaseCodec` 覆盖任意浮基机器人；别的布局自带一个）；
+- **MDP 头**：可微的观测、目标、奖励、软终止和 critic 特征，在真实状态和想象状态上同样求值；
+- **环境**：每一步在两个 `info` 键下发布 learner 的记录；actor（策略网络）也可以替换。
+
+```python
+from unisupermimic import FloatingBaseCodec, RunConfig, SuperMimicConfig, SuperMimicLearner, SuperMimicLogger
+from unisupermimic.contracts import MdpBase
+
+class TrackingMdp(MdpBase):  # 任务的可微头，定义在浮基状态上
+    uses_previous_action = True
+    def __init__(self):
+        self.codec = FloatingBaseCodec(num_joints=29, structured=True)
+        ...
+    def reward(self, state, aux, action, previous_action): ...
+    def soft_termination(self, state, aux): ...
+
+# env：一个 UniLab 张量环境，发布 info["supermimic_state"] 与 info["supermimic"]
+learner = SuperMimicLearner(env, SuperMimicConfig(horizon=32, pi_ema=0.995), "runs/track", seed=0)
+learner.train(run=RunConfig(iterations=8000), sink=SuperMimicLogger(env_name="G1", num_envs=env.num_envs, log_dir="runs/track"))
+policy = learner.pi_avg.module  # 部署用的（EMA）策略；codec 与 MDP 负责回放它
+```
+
+契约、配置和检查点格式见 [docs/library.md](docs/library.md)（英文）；`tasks/g1_super_mimic` 下的 G1 应用是一份完整、带注释的示例。
 
 ## 仓库结构
 
 ```text
-unisupermimic/
-├── src/unisupermimic/
-│   ├── rl/
-│   │   ├── algos/supermimic/       # 世界模型、策略、critic、replay 和 learner
-│   │   └── contracts/supermimic.py # 环境/算法张量协议
-│   ├── tasks/motion_tracking/g1/supermimic/
-│   │   ├── env.py                  # Manager-Based 环境与后端工厂
-│   │   ├── manager_terms.py        # command/action/observation/event/reward terms
-│   │   ├── motion.py, mdp.py       # 运动库与可微 MDP
-│   │   ├── evaluate.py             # 首帧确定性全 clip 评估
-│   │   ├── render.py               # 策略采样与参考动作对比视频
-│   │   └── registry.py             # G1SuperMimic 注册
-│   ├── scripts/train_supermimic.py # 训练、续训和 eval 入口
-│   ├── conf/supermimic/            # Hydra 配置
-│   ├── data/boneseed.py            # BONES-SEED 下载/转换/过滤/打包命令行入口
-│   ├── assets/robots/g1/           # G1 MJCF；mesh/URDF 下载后不纳入 git
-│   ├── assets/motions/             # LAFAN1 CSV，下载后不纳入 git
-│   └── sim2sim.py                  # 策略 I/O、网络形状和资产身份校验
-├── docs/assets/                    # 结果曲线、MP4 和 GIF
-├── tools/prepare_supermimic_assets.py
-├── tests/
-├── pyproject.toml, uv.lock
-├── LICENSE, LICENSES/, NOTICE
-└── Makefile
+src/unisupermimic/                 # 库（PyPI：unisupermimic）
+│   ├── codec.py                   # StateCodec 协议与 FloatingBaseCodec
+│   ├── contracts.py               # 环境/MDP/actor 契约与记录 schema
+│   ├── learner.py                 # SuperMimicLearner：采集、更新、训练循环、检查点
+│   ├── networks.py, optim.py      # 世界模型、策略、critic；MuonAdam
+│   ├── replay.py, cuda_graph.py   # replay buffer；显式 CUDA 图重放
+│   ├── geometry.py                # 批量旋转原语
+│   ├── config.py, logging.py      # SuperMimicConfig、RunConfig；Rich/TensorBoard sink
+│   └── observation.py             # 观测历史与推理 actor
+tests/                             # 库的测试（假任务、CUDA 图、检查点）
+tasks/g1_super_mimic/              # G1 应用（发行版：unisupermimic-g1）
+│   ├── src/unisupermimic_g1/
+│   │   ├── tasks/g1_super_mimic/  # Manager-Based 任务：command/action/DR terms、MDP 头、FK
+│   │   │                          # 环境、评估、渲染
+│   │   ├── conf/supermimic/       # Hydra 配置
+│   │   ├── scripts/train_supermimic.py
+│   │   ├── data/boneseed.py       # BONES-SEED 下载/转换/过滤/打包命令行入口
+│   │   ├── sim2sim.py             # 策略 I/O、网络形状和资产身份校验
+│   │   └── assets/robots/g1/      # G1 MJCF；mesh/URDF 下载后不纳入 git
+│   └── tests/                     # 应用测试（任务、环境、评估）
+docs/                              # 库指南、结果曲线、MP4、GIF
+tools/                             # 资产准备、检查点平均、绘图
+CHANGELOG.md, LICENSE, LICENSES/, NOTICE, pyproject.toml, uv.lock, Makefile
 ```
+
+## G1 参考应用
+
+下面的应用在本仓库的检出目录中运行，`uv` 会把库和应用一起安装。
 
 ## 安装
 
@@ -192,7 +232,7 @@ uv run unisupermimic-train \
   training.log_dir=runs/supermimic_motrix_001
 ```
 
-续训或评估 MuJoCo、Motrix run 时，使用与训练相同的 `task=g1_super_mimic/<backend>` 覆盖。三个后端使用相同的摩擦、质心和关节偏置域随机化。其他配置覆盖使用 Hydra 语法，例如快速 smoke 可覆盖 `algo.num_envs`、`algo.iterations`、`algo.wm_hidden`、`algo.policy_hidden` 和 `algo.compile=false`。默认完整配置见 `src/unisupermimic/conf/supermimic/config.yaml`。
+续训或评估 MuJoCo、Motrix run 时，使用与训练相同的 `task=g1_super_mimic/<backend>` 覆盖。三个后端使用相同的摩擦、质心和关节偏置域随机化。其他配置覆盖使用 Hydra 语法，例如快速 smoke 可覆盖 `algo.num_envs`、`algo.iterations`、`algo.wm_hidden`、`algo.policy_hidden` 和 `algo.compile=false`。默认完整配置见 `tasks/g1_super_mimic/src/unisupermimic_g1/conf/supermimic/config.yaml`。
 
 默认优化器仍为 Adam。如需对 policy 和 world model 的隐藏层权重矩阵启用 Muon（输入/输出层、向量参数、normalizer 与 critic 仍使用 Adam），添加：
 
@@ -276,15 +316,17 @@ CUDA_VISIBLE_DEVICES=0 MUJOCO_GL=egl uv run unisupermimic-video \
 
 ![训练曲线（3 seeds 逐迭代均值，RTX 4090 与 RTX 5090）](docs/assets/graph8k_curves.png)
 
+
 ## 测试
 
 ```bash
-make check       # ruff、mypy、pyright
-make test        # 非 slow 测试
-make test-all    # 包含真实后端 slow 测试；mjwarp 需要 CUDA
+make check       # ruff、mypy、pyright（库与应用）
+make test        # 当前可用设备上的单元测试；CUDA 图测试需要 NVIDIA GPU
+make test-all    # 另含生产后端测试（mjwarp、MuJoCo、Motrix）
+make check-docstrings   # 库的 docstring 门槛
 uv run tools/prepare_supermimic_assets.py --validate-only
 ```
 
 ## License
 
-本仓库代码采用 [Apache-2.0](LICENSE)。参考实现的 MIT 许可及原始版权声明完整保存在 [LICENSES/MIT-supermimic.txt](LICENSES/MIT-supermimic.txt) 和 [LICENSES/MIT-supermimic-reproduced.txt](LICENSES/MIT-supermimic-reproduced.txt)，另见 [NOTICE](NOTICE)。UniLab、UniSim、MuJoCo/mjwarp、MotrixSim 和数据集分别遵循其上游许可；本仓库不重新许可这些外部依赖或下载资产。
+仓库代码以 [Apache-2.0](LICENSE) 发布。Muon 优化器的 Newton-Schulz 正交化与学习率调整沿用 PyTorch（BSD-3-Clause；`LICENSES/BSD-3-PyTorch.txt`）。参考实现的 MIT 许可与原始版权声明保留在 `LICENSES/MIT-supermimic.txt` 与 `LICENSES/MIT-supermimic-reproduced.txt`；另见 [NOTICE](NOTICE)。UniLab、UniSim、MuJoCo/mjwarp、MotrixSim 及数据集保留各自的上游许可。本仓库不对这些外部依赖或下载的资产重新授权。

@@ -1,0 +1,282 @@
+# The `unisupermimic` library
+
+`unisupermimic` is the SuperMimic learner as a library: one differentiable world
+model, imagination, a critic and an EMA policy, trained by a loop that keeps a
+fast GPU busy (explicit CUDA-graph replay of every update, device-side
+statistics, asynchronous metric reads). The library knows nothing about a
+robot, a simulator or a dataset. A task brings four things and trains:
+
+| The task provides | Where it lives | The library provides |
+| --- | --- | --- |
+| a **state codec** | task | `StateCodec` protocol, `FloatingBaseCodec` |
+| **MDP heads**: observation, goal, reward, soft termination, critic features | task | `SuperMimicMdp` protocol, `MdpBase` defaults |
+| an **environment** publishing two records per step | task (on UniLab) | record schemas and fail-closed validation |
+| an **actor** (optional) | task | the default goal-conditioned `Policy` |
+| the learner, replay, optimizer, graphs, checkpoints, loop | — | `SuperMimicLearner`, `ReplayBuffer`, `MuonAdam`, `CapturedUpdate` |
+
+The G1 application under [`tasks/g1_super_mimic`](../tasks/g1_super_mimic) is a
+complete example; this page is the reference.
+
+```bash
+pip install unisupermimic                  # torch and UniLab's env contract
+pip install "unisupermimic[tensorboard]"   # + the reference training sink
+```
+
+## The task contract
+
+### State codec
+
+The world model never touches a task's state directly; it asks a codec. A codec
+describes one state layout:
+
+| Member | Meaning |
+| --- | --- |
+| `state_dim` | width of `flatten`: what the replay buffer stores |
+| `feature_dim` | width of `features`: the state part of the world-model input |
+| `increment_dim` | width of `targets`: the world-model output layout |
+| `action_dim` | width of one action |
+| `error_floor` | per-channel minimum for the increment scale in the world-model loss |
+| `flatten` / `unflatten` | state batch to `(batch, state_dim)` and back |
+| `features` | translation- and heading-invariant features fed to the world model |
+| `increments` | frame-local increments between two states (the error scale) |
+| `targets` | what the world model regresses for a transition |
+| `integrate(state, target, action)` | applies one denormalized network output |
+| `error(predicted, target)` | the loss error in the target layout |
+| `to(device)` | a copy for a learner running off the environment device |
+| `spec()` | a JSON description recorded in checkpoints |
+
+All methods broadcast over leading batch dimensions, take and return `float32`
+tensors, and are differentiable where the imagination needs gradients.
+
+`FloatingBaseCodec(num_joints, structured=False, dt=0.02)` is the reference
+implementation for a floating-base robot with scalar joints. Its state is a
+`FloatingBaseState`: `(root position, root rotation matrix, root linear
+velocity, root angular velocity, joint positions, joint velocities)`,
+serialized as `[position(3), quaternion wxyz(4), linear velocity(3), angular
+velocity(3), joint positions(J), joint velocities(J)]`. With `structured=True`
+the regression target switches from plain increments to semi-implicit
+integration: velocities are predicted as increments while positions and the
+root rotation follow a trapezoidal velocity drift plus a learned residual.
+`flatten_state`, `unflatten_state` and `invariant_features` are the same three
+functions as free helpers for task code.
+
+The rotation primitives the codecs use (`quat_to_mat`, `so3_exp`, `so3_log`,
+`yaw_mat`, `matmul`, `matvec`, ...) live in `unisupermimic.geometry`.
+
+### MDP heads
+
+`SuperMimicMdp` is a structural protocol: any object with these members is an
+MDP. Every method runs on real and on imagined states alike.
+
+| Member | Meaning |
+| --- | --- |
+| `codec` | the task's state codec |
+| `context_dim`, `obs_dim`, `goal_dim` | widths of `xi`, of one `observe` frame and of the goal (`0` without one) |
+| `max_step_reward` | the largest per-step reward; normalizes logged statistics only |
+| `history_length` | observation frames the actor consumes; the learner keeps this history |
+| `uses_previous_action` | whether the heads read the previous action; publishes and stores `a_prev` when true |
+| `aux_schema` | per-step task tensors (a motion frame index, ...) as `{name: TensorSpec}` |
+| `advance_aux(aux)` | `aux` one imagined step later |
+| `observe(state, previous_action, context, aux)` | one observation frame for the actor history |
+| `add_noise(obs)` | the real sensors' corruption (also applied to imagined histories) |
+| `goal(state, aux)` | the current-step goal input of the actor, or `None` |
+| `reward(state, aux, action, previous_action)` | the task reward |
+| `soft_termination(state, aux)` | the differentiable termination probability in `[0, 1]` |
+| `critic_features(state, aux, normalized_context)` | the privileged critic input |
+| `normalize_context(context)` | the context as the world model and critic read it |
+| `valid_imagination_start(state, aux, horizon)` | whether a rollout of `horizon` steps may start here |
+| `to(device)` | a copy for a bridged learner |
+
+`MdpBase` provides the defaults of a task without goal, previous action,
+auxiliary tensors or clip ends, so an in-hand or manipulation task only
+implements the heads it has. Random draws in `add_noise` must come from torch's
+default generator on the task's device: a captured CUDA graph replays exactly
+what the eager step would draw.
+
+### Environment records
+
+The environment is a UniLab tensor-native env (`EnvProtocol`) with a
+`supermimic_mdp` property. Each step it publishes two dictionaries of
+`(num_envs, ...)` tensors on its device, with fixed keys:
+
+| Key | Published | Fields |
+| --- | --- | --- |
+| `info["supermimic_state"]` | before every step, also from `init_state()` | `s`, `xi`, `ep_step` (steps since the episode start, 0 on the first), `a_prev` (when `uses_previous_action`), every `aux_schema` tensor |
+| `step().info["supermimic"]` | after every step, the pre-reset transition | `s`, `s1`, `a`, `xi`, `r`, `ep_step`, `done`, `a_prev`, the auxiliary tensors |
+| optional in the transition | logging only | `term` (hard terminations), `ep_len`, `ep_ret_norm` (full-width, zero on rows without an episode end) |
+
+The learner validates the first records against the schema derived from the
+MDP and fails closed on a missing, unexpected, mis-shaped or mis-typed tensor
+(`unisupermimic.contracts.validate_record`). Integer fields may arrive as
+`int32` or `int64`.
+
+The environment owns its resets: the learner reads whatever the environment
+publishes after an autoreset. Captured CUDA graphs inside the environment
+replay recorded device work only, so an environment that captures its reset
+segment publishes through persistent tensors (see the G1 environment's
+fixed-address carriers in
+`tasks/g1_super_mimic/src/unisupermimic_g1/tasks/g1_super_mimic/env.py`).
+
+Exams (`SuperMimicConfig.exam_frac`) need the `ExamEnv` hook
+`enable_supermimic_exams(num_rows)`; margin mode (`exam_margin`) also needs
+`configure_supermimic_exam_margin(...)` and `refresh_supermimic_exam_clips(...)`.
+
+### The actor
+
+By default the learner builds `Policy(obs_dim, goal_dim, action_dim,
+hist=history_length, z_dim, policy_hidden)`: a goal encoder whose latent
+conditions a decoder over the observation history. A task with another input
+layout injects its own actor: any `nn.Module` with
+
+```python
+def forward(self, obs_hist: torch.Tensor, goal: torch.Tensor | None) -> torch.Tensor: ...   # (batch, hist, obs) -> (batch, action_dim)
+def update_normalizers(self, obs: torch.Tensor, goal: torch.Tensor | None) -> None: ...   # real collected data, once per step
+muon_modules: tuple[nn.Module, ...]   # optional: the submodules whose hidden Linear weights Muon takes
+```
+
+The forward runs inside captured graphs during collection and imagination:
+fixed shapes, no host synchronization. The EMA average covers the actor's
+parameters and buffers.
+
+## Training
+
+```python
+learner = SuperMimicLearner(env, SuperMimicConfig(...), "runs/track", seed=0)
+summary = learner.train(
+    resume=None,                       # or a path written by save()
+    run=RunConfig(iterations=8000, log_every=50, checkpoint_every=2000),
+    sink=SuperMimicLogger(env_name="G1", num_envs=env.num_envs, log_dir="runs/track"),
+)
+```
+
+- **Seeding.** The learner draws every random number from torch's global
+  generators. `seed=` seeds them right before the networks are built; seed the
+  environment the same way for a reproducible run. Without `seed=` the learner
+  never reseeds. An injected actor is built by the task before the learner, so
+  the task seeds its initialization itself.
+- **Process-wide state belongs to the application.** The learner does not touch
+  TF32, cudnn or the RNG beyond `seed=`. The one exception is opt-in:
+  `inductor_cpp_wrapper=True` sets torch's process-wide inductor switch before
+  the first compile.
+- **Devices.** The learner runs on the environment's device unless `device=`
+  says otherwise. With a CPU environment and an accelerator learner (MPS) it
+  works on a copy of the MDP and bridges tensors at the environment boundary.
+- **The loop.** Each iteration collects `1 / utd` environment steps (accumulated
+  so fractional ratios work), runs `wm_batches` world-model updates, then one
+  policy update: a `horizon`-step imagination from replay starts, the
+  survival-weighted objective and its gradient through the world model, the
+  optimizer step and the EMA, then the critic's `critic_epochs x
+  critic_minibatches` on lambda returns of the same rollout.
+  `warmup_steps` collects transitions before the first update;
+  `wm_only_iterations` trains only the world model at the start;
+  `lr_schedule` is `cosine` (to 3 % of `lr` over `lr_decay_iters`) or
+  `constant`.
+- **Custom loops** call the step API directly: `collect(n_steps)`,
+  `wm_update() -> (loss, last error)`, `policy_update() -> (policy loss, value
+  loss, imagined reward, gradient norm, survival)`, all device scalars.
+- **Checkpoints** are written every `checkpoint_every` iterations and at the
+  end: `last.pt` with the optimizer state (for `resume=`) and
+  `ckpt_<iteration>.pt` without it (for evaluation).
+- **Sinks.** `train()` reports to a `TrainingSink`; `SilentSink` is the default
+  and writes nothing. `SuperMimicLogger` is the reference sink: a Rich live
+  panel, TensorBoard scalars and `train_log.csv` (one row per `log_every`
+  iterations). The core writes checkpoints and nothing else.
+- **Releasing graphs.** `learner.close()` frees the CUDA graphs now. The graphs
+  hold bound methods of the learner, so a dropped learner is reclaimed by the
+  cyclic collector at an arbitrary time; reclaiming a graph while another
+  capture runs corrupts the CUDA context. Call it before dropping a learner in
+  a process that keeps capturing (several learners in a row, tests).
+
+### Settings
+
+`SuperMimicConfig` is a frozen dataclass; every setting is validated at
+construction.
+
+| Group | Fields (defaults) |
+| --- | --- |
+| Replay and schedule | `buffer_steps` (1000), `utd` (0.4), `lr` (4e-4), `lr_schedule` (`cosine`), `lr_decay_iters` (250 000) |
+| World model | `wm_hidden` ((2048, 2048, 2048)), `wm_window` (8), `wm_batches` (10), `wm_batch` (2048), `wm_opt` (`muon`) |
+| Policy | `policy_hidden` ((2048, 1024, 512, 256)), `z_dim` (32), `horizon` (32), `pi_batch` (4096), `pi_opt` (`muon`), `pi_ema` (0.0), `action_clip` (20.0), `action_noise_std` (0.0) |
+| Critic | `critic_hidden` ((256, 128)), `critic_epochs` (5), `critic_minibatches` (4), `no_critic` (False), `normalize_values` (True), `gamma` (0.99), `lam` (0.95) |
+| Objective | `fail_penalty` (0.0): an actor-only imagined failure penalty |
+| Loop | `warmup_steps` (0), `wm_only_iterations` (0) |
+| Exams | `exam_start_iter`, `exam_frac` (0.0: off), `exam_share_ramp`, `exam_ramp_iters`; margin mode: `exam_margin` (False), `exam_clip_window`, `frontier_frac`, `fail_ema` |
+| Precision and compilation | `amp` (`bf16` or `none`), `compile` (True) |
+| Launch-overhead reductions | `critic_update` (`auto`), `wm_graph`, `policy_graph`, `optimizer_graph`, `collect_graph`, `stats_on_device` (all `None` = auto), `no_sync` (True), `inductor_cpp_wrapper` (False) |
+
+The launch-overhead switches are tri-state: `None` follows the device (on for
+NVIDIA CUDA, off anywhere else), `True` requires NVIDIA CUDA and `False` forces
+the original path. None of them changes the update math; each replay is
+bit-identical to the eager computation (the tests check it).
+
+- `critic_update`: `graph` captures the whole critic minibatch loop into one
+  CUDA graph.
+- `wm_graph`, `policy_graph`: the gradient step of the world model and of the
+  policy (imagination rollout, objective, backward) from a graph with
+  persistent inputs.
+- `optimizer_graph`: the optimizer steps that follow those graphs as well,
+  with the learning rate in device tensors. Needs Muon on both, both gradient
+  graphs and `no_sync`.
+- `collect_graph`: the learner's work around each `env.step` (observation,
+  history, goal, normalizers, policy; then the world-model normalizers and the
+  statistics). Needs the environment on the learner's device, `no_sync` and the
+  device-side statistics.
+- `stats_on_device`: the logging statistics accumulate on the device and are
+  read once per `log_every` period instead of one host read per step.
+- `no_sync`: normalizers freeze and non-finite policy gradients are zeroed on
+  the device instead of branching on the host.
+
+`RunConfig(iterations, log_every=50, checkpoint_every=2000)` holds the loop
+controls, independent of the algorithm.
+
+### Checkpoints
+
+`learner.state_dict(optimizers=True)`, `load_state_dict(state)`, `save(path)`
+and `load(path)` are the checkpoint API (`CHECKPOINT_FORMAT = 2`):
+
+```text
+format, algorithm            2, "supermimic"
+config                       the SuperMimicConfig of the run
+task                         task_spec(mdp): the codec spec and the MDP dimensions
+iteration, wall_time, sim_steps
+models                       world_model, policy (the EMA when pi_ema > 0), policy_live, critic
+value_scale, ema_updates     the critic's running target scale; the EMA call count
+optimizers                   world_model, policy, critic (full checkpoints only)
+saved_at
+```
+
+`load_state_dict` requires a checkpoint of this format trained on the same
+task contract and, for resuming, with optimizers; it rejects anything else
+with a message that says what differs (`spec_mismatches(saved, task_spec(mdp))`
+lists the leaves). A resumed run continues from the checkpoint's value scale
+and EMA count. An evaluator that only deploys the policy has no learner to
+load: it compares `checkpoint["task"]` with `task_spec(mdp)` of its own
+environment the same way (the G1 application's `evaluate.check_task_contract`).
+Checkpoints written before format 2 (the format-1 releases: flat `wm`, `pi`,
+`critic`, `args`) are still read by the G1 application's evaluation through
+`unisupermimic_g1...evaluate.policy_layout` and `deployed_policy_state`.
+
+### Inference
+
+`ActorRunner(actor, mdp, num_envs, device=None, action_clip=None)` is the
+inference counterpart of the collection step: it keeps the `ObservationHistory`
+(`restart`, `restart_rows` after a reset) and `act(record)` returns the
+actions for a published `supermimic_state` record — no noise, no normalizer
+updates. `ObservationHistory` is also what the learner uses.
+
+## Development
+
+From a checkout of this repository:
+
+```bash
+make check        # ruff, mypy, pyright over the library and the application
+make check-docstrings   # the library's docstring gate (100 %)
+make test         # unit tests; the CUDA-graph tests skip without an NVIDIA GPU
+make test-all     # also the production backend tests of the application
+```
+
+The library's tests live in `tests/` on a small fake task (`tests/fakes.py`);
+the application's in `tasks/g1_super_mimic/tests/`. The library's modules are
+flat and import each other through the `unisupermimic.` prefix only, so the
+package can move under `unilab.rl.algos.supermimic` with a prefix rename when
+UniLab takes the algorithm in.

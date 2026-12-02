@@ -3,7 +3,7 @@
 
 from __future__ import annotations
 
-from unisupermimic.data.boneseed import main
+from unisupermimic_g1.data.boneseed import main
 
 if __name__ == "__main__":
     main()
