@@ -3,70 +3,99 @@ requires = ["uv_build>=0.12.1,<0.13"]
 build-backend = "uv_build"
 
 [tool.uv.build-backend]
-source-exclude = [
-    "/src/unisupermimic/assets/robots/g1/assets",
-    "/src/unisupermimic/assets/motions",
-]
+module-name = "unisupermimic"
 
 [project]
 name = "unisupermimic"
 version = "0.1.0"
-description = "SuperMimic reproduction on UniLab with mjwarp, MuJoCo, and Motrix backends"
+description = "SuperMimic for UniLab: one differentiable world model, trained on any task that provides the contract"
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE", "LICENSES/*"]
 authors = [{ name = "UniSuperMimic Authors" }]
 requires-python = ">=3.11,<3.14"
+keywords = ["robot-learning", "reinforcement-learning", "world-model", "motion-tracking", "mujoco"]
+classifiers = [
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+# The library needs only UniLab's tensor-native env contract, torch and the
+# console widgets of its reference logger; the simulation backends, the task
+# assets and the training entrypoints belong to the downstream task packages
+# (see tasks/).
 dependencies = [
-    "unilab[mjwarp,mujoco,motrix]==1.6.4",
-    "imageio[ffmpeg]>=2.37",
-    # Follows unilab 1.6.4's MuJoCo 4.0.1 runtime line (mjwarp + mujoco
-    # extras); Newton/SuperDex backends stay on 3.11 but this repo uses neither.
-    "mujoco~=4.0.1",
-    "pillow>=10",
-    # Own logger writes TensorBoard events directly; unilab gated its
-    # tensorboard dependency behind the unirl extra in 1.5.11.
-    "tensorboard>=2.21.0",
+    "unilab>=1.6.4,<2",
+    "rich>=13.0",
+    "torch>=2.9,<2.15",
 ]
 
-[project.scripts]
-unisupermimic-train = "unisupermimic.scripts.train_supermimic:hydra_main"
-unisupermimic-eval = "unisupermimic.tasks.motion_tracking.g1.supermimic.evaluate:main"
-unisupermimic-video = "unisupermimic.tasks.motion_tracking.g1.supermimic.render:main"
-unisupermimic-boneseed = "unisupermimic.data.boneseed:main"
+[project.optional-dependencies]
+# The reference training sink (unisupermimic.SuperMimicLogger) writes TensorBoard
+# event files through tensorboard's protobuf modules.
+tensorboard = ["tensorboard>=2.21.0"]
 
-[project.entry-points."unilab.tasks"]
-unisupermimic = "unisupermimic.tasks"
+[project.urls]
+Homepage = "https://supermimic.github.io"
+Repository = "https://github.com/Motphys/Uni-SuperMimic"
+Issues = "https://github.com/Motphys/Uni-SuperMimic/issues"
 
 [dependency-groups]
-dev = ["pytest", "ruff", "mypy", "pyright>=1.1.408"]
+dev = ["pytest", "ruff", "mypy", "pyright>=1.1.408", "interrogate"]
+# The G1 reference application under tasks/g1_super_mimic: installed editable in
+# every development environment so `unisupermimic-train` and its tests run from
+# a checkout. It is not part of the library distribution.
+app = ["unisupermimic-g1[mjwarp]"]
+
+[tool.uv]
+exclude-dependencies = ["torchvision"]
+default-groups = ["dev", "app"]
+
+[tool.uv.sources]
+unisupermimic-g1 = { workspace = true }
+
+[tool.uv.workspace]
+members = ["tasks/g1_super_mimic"]
 
 [tool.ruff]
 line-length = 100
-target-version = "py310"
-src = ["src"]
+target-version = "py311"
+src = ["src", "tasks/g1_super_mimic/src"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "N", "W"]
 ignore = ["E501", "N806", "E402", "F401", "N801", "F821", "E741", "N802", "N803", "N812"]
 
 [tool.mypy]
-python_version = "3.10"
+python_version = "3.11"
+mypy_path = "src:tasks/g1_super_mimic/src"
 warn_return_any = true
 warn_unused_configs = true
 ignore_missing_imports = true
 no_site_packages = true
 
+[tool.interrogate]
+# Docstring coverage floor for the published library. CI enforces this gate;
+# raise the floor as coverage improves instead of lowering it to pass.
+fail-under = 100
+exclude = ["tests", "tasks", "tools", "build", "dist"]
+
 [tool.pytest.ini_options]
-testpaths = ["tests"]
+testpaths = ["tests", "tasks/g1_super_mimic/tests"]
 pythonpath = ["."]
-markers = ["slow: long-running training or production backend tests"]
+markers = [
+    "slow: long-running training or production backend tests",
+    "cuda: needs an NVIDIA GPU with CUDA graphs (skipped elsewhere)",
+]
 addopts = "--tb=short -m 'not slow'"
 
 [tool.pyright]
-pythonVersion = "3.10"
+pythonVersion = "3.11"
 venvPath = "."
 venv = ".venv"
-include = ["src/unisupermimic"]
+include = ["src/unisupermimic", "tasks/g1_super_mimic/src/unisupermimic_g1"]
 reportMissingImports = "warning"
 reportMissingModuleSource = "none"

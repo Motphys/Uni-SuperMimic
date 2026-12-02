@@ -153,7 +153,9 @@ def write_heatmap(
     digits = 2
     masked = np.ma.masked_invalid(matrix)
     cmap = "coolwarm"
-    colorbar_label = "larger = more consistent" if kind == "agreement" else "larger = more different"
+    colorbar_label = (
+        "larger = more consistent" if kind == "agreement" else "larger = more different"
+    )
 
     fig, ax = plt.subplots(figsize=(7.0, 5.7))
     image = ax.imshow(masked, cmap=cmap)
@@ -206,7 +208,9 @@ def write_dashboard(path: Path, labels: list[str], matrices: dict[str, np.ndarra
         definition = METRICS[metric]
         masked = np.ma.masked_invalid(matrix)
         image = ax.imshow(masked, cmap="coolwarm")
-        ax.set_xticks(range(n), labels, rotation=45 if n > 5 else 0, ha="right" if n > 5 else "center")
+        ax.set_xticks(
+            range(n), labels, rotation=45 if n > 5 else 0, ha="right" if n > 5 else "center"
+        )
         ax.set_yticks(range(n), labels)
         ax.set_title(definition["short_title"], loc="left", fontsize=10, fontweight="bold", pad=7)
         ax.set_xticks(np.arange(-0.5, n), minor=True)

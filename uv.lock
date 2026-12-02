@@ -6,6 +6,13 @@ resolution-markers = [
     "python_full_version < '3.12'",
 ]
 
+[manifest]
+members = [
+    "unisupermimic",
+    "unisupermimic-g1",
+]
+excludes = ["torchvision"]
+
 [[package]]
 name = "absl-py"
 version = "2.1.0"
@@ -85,6 +92,15 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/25/1e/faf0f247f6f881b98fc4d6d07e14085cb89d13665084e6d6ac1dc2c03d0b/asttokens-3.0.2.tar.gz", hash = "sha256:3ecdbd8f2cc195f53ccada3a613538bb5f9ef6f6869129f13e03c30a677b8fe2", size = 63136, upload-time = "2026-07-12T03:31:49.084Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/d4/2b/04b8a15f3a1c77bc79ddf5c73875327f34b4fa75982df2b76e45e402d364/asttokens-3.0.2-py3-none-any.whl", hash = "sha256:9da13157f5b28becde0bd374fc677dcd3c290614264eff096f167c469cd9f933", size = 28702, upload-time = "2026-07-12T03:31:47.542Z" },
+]
+
+[[package]]
+name = "attrs"
+version = "26.1.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/9a/8e/82a0fe20a541c03148528be8cac2408564a6c9a0cc7e9171802bc1d26985/attrs-26.1.0.tar.gz", hash = "sha256:d03ceb89cb322a8fd706d4fb91940737b6642aa36998fe130a9bc96c985eff32", size = 952055, upload-time = "2026-03-19T14:22:25.026Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/64/b4/17d4b0b2a2dc85a6df63d1157e028ed19f90d4cd97c36717afef2bc2f395/attrs-26.1.0-py3-none-any.whl", hash = "sha256:c647aa4a12dfbad9333ca4e71fe62ddc36f4e63b2d260a37a8b83d2f043ac309", size = 67548, upload-time = "2026-03-19T14:22:23.645Z" },
 ]
 
 [[package]]
@@ -698,6 +714,22 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/01/e1/2069291243c926a2ff1cd706c7f3eeb9b62144bf60f77c9fb9ff2fb26bd3/iniconfig-2.3.1.tar.gz", hash = "sha256:67f4b9c50da0dedf52af349e7749a80a9057a5031199791b906c3bb3ae878960", size = 21209, upload-time = "2026-10-06T22:48:38.076Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/56/43/4ca9e49d27a1fcf6bece6f6aec0ea46bb9112489b93d4b688fb415457bdb/iniconfig-2.3.1-py3-none-any.whl", hash = "sha256:9121e2c1fdb355232495be3194c8dfe87ccc2d5dee45947b78e68f499790d7a7", size = 7552, upload-time = "2026-10-06T22:48:36.959Z" },
+]
+
+[[package]]
+name = "interrogate"
+version = "1.7.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "attrs" },
+    { name = "click" },
+    { name = "colorama" },
+    { name = "py" },
+    { name = "tabulate" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/8b/22/74f7fcc96280eea46cf2bcbfa1354ac31de0e60a4be6f7966f12cef20893/interrogate-1.7.0.tar.gz", hash = "sha256:a320d6ec644dfd887cc58247a345054fc4d9f981100c45184470068f4b3719b0", size = 159636, upload-time = "2024-04-07T22:30:46.217Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/12/c9/6869a1dcf4aaf309b9543ec070be3ec3adebee7c9bec9af8c230494134b9/interrogate-1.7.0-py3-none-any.whl", hash = "sha256:b13ff4dd8403369670e2efe684066de9fcb868ad9d7f2b4095d8112142dc9d12", size = 46982, upload-time = "2024-04-07T22:30:44.277Z" },
 ]
 
 [[package]]
@@ -1800,6 +1832,15 @@ wheels = [
 ]
 
 [[package]]
+name = "py"
+version = "1.11.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/98/ff/fec109ceb715d2a6b4c4a85a61af3b40c723a961e8828319fbcb15b868dc/py-1.11.0.tar.gz", hash = "sha256:51c75c4126074b472f746a24399ad32f6053d1b34b68d2fa41e558e6f4a98719", size = 207796, upload-time = "2021-11-04T17:17:01.377Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/f6/f0/10642828a8dfb741e5f3fbaac830550a518a775c7fff6f04a007259b0548/py-1.11.0-py2.py3-none-any.whl", hash = "sha256:607c53218732647dff4acdfcd50cb62615cedf612e72d1724fb1a0cc6405b378", size = 98708, upload-time = "2021-11-04T17:17:00.152Z" },
+]
+
+[[package]]
 name = "pygments"
 version = "2.21.0"
 source = { registry = "https://pypi.org/simple" }
@@ -2000,6 +2041,15 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/83/d3/803453b36afefb7c2bb238361cd4ae6125a569b4db67cd9e79846ba2d68c/sympy-1.14.0.tar.gz", hash = "sha256:d3d3fe8df1e5a0b42f0e7bdf50541697dbe7d23746e894990c030e2b05e72517", size = 7793921, upload-time = "2025-04-27T18:05:01.611Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/a2/09/77d55d46fd61b4a135c444fc97158ef34a095e5681d0a6c10b75bf356191/sympy-1.14.0-py3-none-any.whl", hash = "sha256:e091cc3e99d2141a0ba2847328f5479b05d94a6635cb96148ccb3f34671bd8f5", size = 6299353, upload-time = "2025-04-27T18:04:59.103Z" },
+]
+
+[[package]]
+name = "tabulate"
+version = "0.10.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/46/58/8c37dea7bbf769b20d58e7ace7e5edfe65b849442b00ffcdd56be88697c6/tabulate-0.10.0.tar.gz", hash = "sha256:e2cfde8f79420f6deeffdeda9aaec3b6bc5abce947655d17ac662b126e48a60d", size = 91754, upload-time = "2026-03-04T18:55:34.402Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/99/55/db07de81b5c630da5cbf5c7df646580ca26dfaefa593667fc6f2fe016d2e/tabulate-0.10.0-py3-none-any.whl", hash = "sha256:f0b0622e567335c8fabaaa659f1b33bcb6ddfe2e496071b743aa113f8774f2d3", size = 39814, upload-time = "2026-03-04T18:55:31.284Z" },
 ]
 
 [[package]]
@@ -2213,15 +2263,22 @@ name = "unisupermimic"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
-    { name = "imageio", extra = ["ffmpeg"] },
-    { name = "mujoco" },
-    { name = "pillow" },
+    { name = "rich" },
+    { name = "torch" },
+    { name = "unilab" },
+]
+
+[package.optional-dependencies]
+tensorboard = [
     { name = "tensorboard" },
-    { name = "unilab", extra = ["mjwarp", "motrix", "mujoco"] },
 ]
 
 [package.dev-dependencies]
+app = [
+    { name = "unisupermimic-g1", extra = ["mjwarp"] },
+]
 dev = [
+    { name = "interrogate" },
     { name = "mypy" },
     { name = "pyright" },
     { name = "pytest" },
@@ -2230,20 +2287,50 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "imageio", extras = ["ffmpeg"], specifier = ">=2.37" },
-    { name = "mujoco", specifier = "~=4.0.1" },
-    { name = "pillow", specifier = ">=10" },
-    { name = "tensorboard", specifier = ">=2.21.0" },
-    { name = "unilab", extras = ["mjwarp", "mujoco", "motrix"], specifier = "==1.6.4" },
+    { name = "rich", specifier = ">=13.0" },
+    { name = "tensorboard", marker = "extra == 'tensorboard'", specifier = ">=2.21.0" },
+    { name = "torch", specifier = ">=2.9,<2.15" },
+    { name = "unilab", specifier = ">=1.6.4,<2" },
 ]
+provides-extras = ["tensorboard"]
 
 [package.metadata.requires-dev]
+app = [{ name = "unisupermimic-g1", extras = ["mjwarp"], editable = "tasks/g1_super_mimic" }]
 dev = [
+    { name = "interrogate" },
     { name = "mypy" },
     { name = "pyright", specifier = ">=1.1.408" },
     { name = "pytest" },
     { name = "ruff" },
 ]
+
+[[package]]
+name = "unisupermimic-g1"
+version = "0.1.0"
+source = { editable = "tasks/g1_super_mimic" }
+dependencies = [
+    { name = "imageio", extra = ["ffmpeg"] },
+    { name = "mujoco" },
+    { name = "pillow" },
+    { name = "unilab", extra = ["motrix", "mujoco"] },
+    { name = "unisupermimic", extra = ["tensorboard"] },
+]
+
+[package.optional-dependencies]
+mjwarp = [
+    { name = "unilab", extra = ["mjwarp"] },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "imageio", extras = ["ffmpeg"], specifier = ">=2.37" },
+    { name = "mujoco", specifier = "~=4.0.1" },
+    { name = "pillow", specifier = ">=10" },
+    { name = "unilab", extras = ["mjwarp"], marker = "extra == 'mjwarp'", specifier = "==1.6.4" },
+    { name = "unilab", extras = ["mujoco", "motrix"], specifier = "==1.6.4" },
+    { name = "unisupermimic", extras = ["tensorboard"], editable = "." },
+]
+provides-extras = ["mjwarp"]
 
 [[package]]
 name = "urllib3"
