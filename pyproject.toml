@@ -11,7 +11,7 @@ version = "0.1.0"
 description = "SuperMimic for UniLab: one differentiable world model, trained on any task that provides the contract"
 readme = "README.md"
 license = "Apache-2.0"
-license-files = ["LICENSE", "NOTICE", "LICENSES/*"]
+license-files = ["LICENSE", "LICENSES/*"]
 authors = [{ name = "UniSuperMimic Authors" }]
 requires-python = ">=3.11,<3.14"
 keywords = ["robot-learning", "reinforcement-learning", "world-model", "motion-tracking", "mujoco"]
