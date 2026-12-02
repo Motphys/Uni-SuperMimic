@@ -23,8 +23,8 @@ from unilab.managers import (
 )
 from unisim.dr.types import RESET_TERM_GEOM_FRICTION
 
-from unisupermimic.codec import FloatingBaseCodec, FloatingBaseState, flatten_state
-from unisupermimic.geometry import mat_to_quat, quat_to_mat, so3_exp
+from unisupermimic.contracts.codec import FloatingBaseCodec, FloatingBaseState, flatten_state
+from unisupermimic.contracts.geometry import mat_to_quat, quat_to_mat, so3_exp
 
 from .kinematics import G1Kinematics
 from .mdp import (

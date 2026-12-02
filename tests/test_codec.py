@@ -5,14 +5,14 @@ from __future__ import annotations
 import pytest
 import torch
 
-from unisupermimic.codec import (
+from unisupermimic.contracts.codec import (
     FloatingBaseCodec,
     FloatingBaseState,
     flatten_state,
     invariant_features,
     unflatten_state,
 )
-from unisupermimic.geometry import matvec, so3_exp
+from unisupermimic.contracts.geometry import matvec, so3_exp
 
 
 def state(batch_size: int, num_joints: int) -> FloatingBaseState:

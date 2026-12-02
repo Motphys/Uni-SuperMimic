@@ -14,7 +14,8 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from unisupermimic.codec import (
+    from unisupermimic.config import RunConfig, SuperMimicConfig
+    from unisupermimic.contracts.codec import (
         FloatingBaseCodec,
         FloatingBaseState,
         StateCodec,
@@ -22,71 +23,61 @@ if TYPE_CHECKING:
         invariant_features,
         unflatten_state,
     )
-    from unisupermimic.config import RunConfig, SuperMimicConfig
-    from unisupermimic.contracts import (
-        ExamEnv,
-        MarginExamEnv,
-        MdpBase,
-        SuperMimicActor,
-        SuperMimicEnv,
-        SuperMimicMdp,
-        TensorSpec,
+    from unisupermimic.contracts.env import ExamEnv, MarginExamEnv, SuperMimicActor, SuperMimicEnv
+    from unisupermimic.contracts.mdp import MdpBase, SuperMimicMdp
+    from unisupermimic.contracts.schema import TensorSpec
+    from unisupermimic.inference import ActorRunner, ObservationHistory
+    from unisupermimic.models.networks import Critic, Policy, RunningNorm, WorldModel, mlp, run_mlp
+    from unisupermimic.models.optim import MuonAdam
+    from unisupermimic.training.graphs import (
+        CapturedUpdate,
+        cumprod_without_host_sync,
+        snapshot_tensors,
     )
-    from unisupermimic.cuda_graph import CapturedUpdate, cumprod_without_host_sync, snapshot_tensors
-    from unisupermimic.learner import (
-        ALGORITHM,
-        CHECKPOINT_FORMAT,
-        IterationReport,
-        LogPeriod,
-        SilentSink,
-        SuperMimicLearner,
-        TrainingSink,
-    )
-    from unisupermimic.logging import SuperMimicLogger
-    from unisupermimic.networks import Critic, Policy, RunningNorm, WorldModel, mlp, run_mlp
-    from unisupermimic.observation import ActorRunner, ObservationHistory
-    from unisupermimic.optim import MuonAdam
-    from unisupermimic.replay import ReplayBuffer
+    from unisupermimic.training.learner import ALGORITHM, CHECKPOINT_FORMAT, SuperMimicLearner
+    from unisupermimic.training.logger import SuperMimicLogger
+    from unisupermimic.training.replay import ReplayBuffer
+    from unisupermimic.training.sink import IterationReport, LogPeriod, SilentSink, TrainingSink
 
 __version__ = "0.1.0"
 
 _LAZY_ATTRS: dict[str, str] = {
-    "ALGORITHM": "unisupermimic.learner",
-    "ActorRunner": "unisupermimic.observation",
-    "CHECKPOINT_FORMAT": "unisupermimic.learner",
-    "CapturedUpdate": "unisupermimic.cuda_graph",
-    "Critic": "unisupermimic.networks",
-    "ExamEnv": "unisupermimic.contracts",
-    "FloatingBaseCodec": "unisupermimic.codec",
-    "flatten_state": "unisupermimic.codec",
-    "FloatingBaseState": "unisupermimic.codec",
-    "IterationReport": "unisupermimic.learner",
-    "LogPeriod": "unisupermimic.learner",
-    "MarginExamEnv": "unisupermimic.contracts",
-    "invariant_features": "unisupermimic.codec",
-    "MdpBase": "unisupermimic.contracts",
-    "MuonAdam": "unisupermimic.optim",
-    "mlp": "unisupermimic.networks",
-    "ObservationHistory": "unisupermimic.observation",
-    "Policy": "unisupermimic.networks",
-    "ReplayBuffer": "unisupermimic.replay",
+    "ALGORITHM": "unisupermimic.training.learner",
+    "ActorRunner": "unisupermimic.inference",
+    "CHECKPOINT_FORMAT": "unisupermimic.training.learner",
+    "CapturedUpdate": "unisupermimic.training.graphs",
+    "Critic": "unisupermimic.models.networks",
+    "ExamEnv": "unisupermimic.contracts.env",
+    "FloatingBaseCodec": "unisupermimic.contracts.codec",
+    "flatten_state": "unisupermimic.contracts.codec",
+    "FloatingBaseState": "unisupermimic.contracts.codec",
+    "IterationReport": "unisupermimic.training.sink",
+    "LogPeriod": "unisupermimic.training.sink",
+    "MarginExamEnv": "unisupermimic.contracts.env",
+    "invariant_features": "unisupermimic.contracts.codec",
+    "MdpBase": "unisupermimic.contracts.mdp",
+    "MuonAdam": "unisupermimic.models.optim",
+    "mlp": "unisupermimic.models.networks",
+    "ObservationHistory": "unisupermimic.inference",
+    "Policy": "unisupermimic.models.networks",
+    "ReplayBuffer": "unisupermimic.training.replay",
     "RunConfig": "unisupermimic.config",
-    "RunningNorm": "unisupermimic.networks",
-    "SilentSink": "unisupermimic.learner",
-    "StateCodec": "unisupermimic.codec",
-    "SuperMimicActor": "unisupermimic.contracts",
+    "RunningNorm": "unisupermimic.models.networks",
+    "SilentSink": "unisupermimic.training.sink",
+    "StateCodec": "unisupermimic.contracts.codec",
+    "SuperMimicActor": "unisupermimic.contracts.env",
     "SuperMimicConfig": "unisupermimic.config",
-    "SuperMimicEnv": "unisupermimic.contracts",
-    "SuperMimicLearner": "unisupermimic.learner",
-    "SuperMimicLogger": "unisupermimic.logging",
-    "SuperMimicMdp": "unisupermimic.contracts",
-    "TensorSpec": "unisupermimic.contracts",
-    "TrainingSink": "unisupermimic.learner",
-    "unflatten_state": "unisupermimic.codec",
-    "WorldModel": "unisupermimic.networks",
-    "cumprod_without_host_sync": "unisupermimic.cuda_graph",
-    "run_mlp": "unisupermimic.networks",
-    "snapshot_tensors": "unisupermimic.cuda_graph",
+    "SuperMimicEnv": "unisupermimic.contracts.env",
+    "SuperMimicLearner": "unisupermimic.training.learner",
+    "SuperMimicLogger": "unisupermimic.training.logger",
+    "SuperMimicMdp": "unisupermimic.contracts.mdp",
+    "TensorSpec": "unisupermimic.contracts.schema",
+    "TrainingSink": "unisupermimic.training.sink",
+    "unflatten_state": "unisupermimic.contracts.codec",
+    "WorldModel": "unisupermimic.models.networks",
+    "cumprod_without_host_sync": "unisupermimic.training.graphs",
+    "run_mlp": "unisupermimic.models.networks",
+    "snapshot_tensors": "unisupermimic.training.graphs",
 }
 
 __all__ = [

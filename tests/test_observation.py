@@ -7,7 +7,7 @@ import torch
 
 from tests.fakes import STATE_KEY, FakeEnv
 from unisupermimic import ActorRunner, ObservationHistory, Policy
-from unisupermimic.observation import current_record
+from unisupermimic.inference import current_record
 
 HIST, OBS_DIM, GOAL_DIM = 2, 6, 6
 

@@ -17,7 +17,7 @@ from omegaconf import OmegaConf
 
 from unisupermimic import CHECKPOINT_FORMAT, Policy
 from unisupermimic.contracts import STATE_KEY, TRANSITION_KEY, spec_mismatches, task_spec
-from unisupermimic.observation import ActorRunner
+from unisupermimic.inference import ActorRunner
 from unisupermimic_g1.tasks.g1_super_mimic.env import SUPPORTED_BACKENDS
 from unisupermimic_g1.tasks.g1_super_mimic.mdp import MAX_STEP_REWARD, MDP
 

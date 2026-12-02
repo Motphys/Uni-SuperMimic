@@ -23,7 +23,7 @@ from pathlib import Path
 
 import torch
 
-from unisupermimic.learner import ALGORITHM, CHECKPOINT_FORMAT
+from unisupermimic.training.learner import ALGORITHM, CHECKPOINT_FORMAT
 
 
 def deployed_policy(checkpoint: dict) -> dict:

@@ -16,9 +16,9 @@ from unilab.envs.manager_based_rl_env import ManagerBasedRlEnvCfg
 from unilab.managers import EventTermCfg, ManagerRng, SceneEntityCfg
 
 import unisupermimic_g1.tasks.g1_super_mimic.env as supermimic_env_module
-from unisupermimic.codec import FloatingBaseState, flatten_state, unflatten_state
 from unisupermimic.contracts import STATE_KEY, TRANSITION_KEY
-from unisupermimic.geometry import quat_to_mat
+from unisupermimic.contracts.codec import FloatingBaseState, flatten_state, unflatten_state
+from unisupermimic.contracts.geometry import quat_to_mat
 from unisupermimic_g1.tasks.g1_super_mimic.env import (
     SUPPORTED_BACKENDS,
     SuperMimicManagerBasedRlEnv,

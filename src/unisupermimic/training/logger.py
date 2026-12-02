@@ -20,7 +20,8 @@ from rich.table import Table
 from rich.text import Text
 
 from unisupermimic.config import RunConfig
-from unisupermimic.learner import COLLECT_STAT_NAMES, METRIC_NAMES, IterationReport
+from unisupermimic.training.learner import COLLECT_STAT_NAMES, METRIC_NAMES
+from unisupermimic.training.sink import IterationReport
 
 TRAIN_LOG_NAME = "train_log.csv"
 _LOG_FIELDS = (

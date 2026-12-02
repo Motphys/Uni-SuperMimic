@@ -8,8 +8,8 @@ import pytest
 import torch
 
 from unisupermimic import Critic, Policy, RunningNorm, WorldModel, mlp, run_mlp
-from unisupermimic.codec import FloatingBaseCodec, FloatingBaseState
-from unisupermimic.geometry import matmul, matvec
+from unisupermimic.contracts.codec import FloatingBaseCodec, FloatingBaseState
+from unisupermimic.contracts.geometry import matmul, matvec
 
 
 def test_fused_small_matrix_operations_match_torch() -> None:

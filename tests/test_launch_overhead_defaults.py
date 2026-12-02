@@ -10,7 +10,7 @@ import torch
 
 from tests.fakes import FakeEnv, eager_config, make_config, make_learner, make_run
 from unisupermimic import SuperMimicConfig, SuperMimicLearner, SuperMimicLogger
-from unisupermimic.logging import TRAIN_LOG_NAME
+from unisupermimic.training.logger import TRAIN_LOG_NAME
 
 needs_cuda = pytest.mark.skipif(not torch.cuda.is_available(), reason="requires CUDA")
 # ``None`` / ``"auto"`` follow the device; the C++ inductor wrapper stays opt-in.

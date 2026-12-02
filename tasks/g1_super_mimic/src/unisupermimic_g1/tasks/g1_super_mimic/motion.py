@@ -10,8 +10,8 @@ from collections.abc import Sequence
 
 import torch
 
-from unisupermimic.codec import FloatingBaseState
-from unisupermimic.geometry import (
+from unisupermimic.contracts.codec import FloatingBaseState
+from unisupermimic.contracts.geometry import (
     mat_to_6d,
     matmul,
     matvec,

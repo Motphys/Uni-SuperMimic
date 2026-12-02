@@ -7,7 +7,7 @@ from collections.abc import Sequence
 
 import torch
 
-from unisupermimic.geometry import (
+from unisupermimic.contracts.geometry import (
     axis_angle_to_mat,
     matmul,
     matvec,

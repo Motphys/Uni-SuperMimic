@@ -8,7 +8,7 @@ logic is exercised deterministically on any platform.
 import torch
 
 from unisupermimic import SuperMimicLearner
-from unisupermimic import learner as learner_module
+from unisupermimic.training import learner as learner_module
 
 
 def test_reward_batches_chunk_at_4096_without_losing_gradients(monkeypatch) -> None:

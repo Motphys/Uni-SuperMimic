@@ -7,9 +7,9 @@ import csv
 import pytest
 import torch
 
-from unisupermimic.codec import FloatingBaseCodec
 from unisupermimic.contracts import SuperMimicMdp
-from unisupermimic.geometry import mat_to_quat
+from unisupermimic.contracts.codec import FloatingBaseCodec
+from unisupermimic.contracts.geometry import mat_to_quat
 from unisupermimic_g1.tasks.g1_super_mimic.kinematics import G1Kinematics
 from unisupermimic_g1.tasks.g1_super_mimic.mdp import (
     GOAL_FRAME_DIM,

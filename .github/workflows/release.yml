@@ -55,7 +55,7 @@ jobs:
           import glob, zipfile
           wheel = glob.glob('dist/*.whl')[0]
           names = set(zipfile.ZipFile(wheel).namelist())
-          for entry in ('unisupermimic/py.typed', 'unisupermimic/learner.py', 'unisupermimic/contracts.py'):
+          for entry in ('unisupermimic/py.typed', 'unisupermimic/training/learner.py', 'unisupermimic/contracts/schema.py'):
               assert entry in names, f'{entry} missing from {wheel}'
           stray = sorted(n for n in names if 'unisupermimic_g1' in n or '/tasks/' in n or '/conf/' in n)
           assert not stray, f'application files in the library wheel: {stray}'
@@ -84,10 +84,12 @@ jobs:
               assert unisupermimic.__version__ == ref, f'{unisupermimic.__version__} != {ref}'
           # The lazy names resolve to modules of the package (deps are not installed here).
           assert set(unisupermimic.__all__) == set(unisupermimic._LAZY_ATTRS) | {'__version__'}
-          targets = {target.rsplit('.', 1)[-1] for target in unisupermimic._LAZY_ATTRS.values()}
           import importlib.resources as resources
-          files = {str(p).rsplit('/', 1)[-1].removesuffix('.py') for p in resources.files('unisupermimic').iterdir()}
-          assert targets <= files, f'lazy targets without a module: {sorted(targets - files)}'
+          root = resources.files('unisupermimic')
+          for target in unisupermimic._LAZY_ATTRS.values():
+              parts = target.split('.')[1:]
+              module = root.joinpath(*parts).with_suffix('.py')
+              assert module.is_file(), f'lazy target without a module: {target}'
           print('installed unisupermimic', unisupermimic.__version__)
           "
       - uses: actions/upload-artifact@v4.6.2
