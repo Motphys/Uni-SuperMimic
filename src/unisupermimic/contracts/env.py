@@ -1,9 +1,11 @@
 """The environment and actor protocols of the contract.
 
-A task's environment is a UniLab tensor-native env that publishes the
-learner's records and exposes its task-owned MDP; the actor protocol is
-what the learner drives (its own :class:`unisupermimic.models.networks.Policy`
-by default, or the task's). See :mod:`unisupermimic.contracts`.
+A task's environment is a tensor-native env that publishes the learner's
+records and exposes its task-owned MDP; the actor protocol is what the learner
+drives (its own :class:`unisupermimic.models.networks.Policy` by default, or
+the task's). The protocols are structural and name no framework: nothing is
+imported from UniLab, and an adapter around any batched environment provides
+them. See :mod:`unisupermimic.contracts`.
 """
 
 from __future__ import annotations
@@ -11,7 +13,6 @@ from __future__ import annotations
 from typing import Any, Protocol, cast, runtime_checkable
 
 import torch
-from unilab.base.contracts.env import EnvProtocol
 
 from unisupermimic.contracts.mdp import SuperMimicMdp
 
@@ -40,8 +41,64 @@ class SuperMimicActor(Protocol):
         ...
 
 
-class SuperMimicEnv(EnvProtocol, Protocol):
-    """A UniLab tensor-native environment that also exposes its task-owned SuperMimic MDP."""
+class SuperMimicState(Protocol):
+    """What the learner reads from an environment state: its ``info`` mapping.
+
+    :meth:`SuperMimicEnv.init_state` and :meth:`SuperMimicEnv.step` return it.
+    The learner looks the ``supermimic_state`` record (and, after a step, the
+    ``supermimic`` one) up in ``info`` and reads nothing else, so any state
+    object carries the contract: a UniLab ``EnvState``, a dataclass an adapter
+    builds around another framework's step result, or a test double.
+    """
+
+    @property
+    def info(self) -> dict[str, Any]:
+        """The record mapping; the two SuperMimic keys hold ``(num_envs, ...)`` tensors."""
+        ...
+
+
+class SuperMimicEnv(Protocol):
+    """A tensor-native environment that publishes the learner's records and exposes its MDP.
+
+    The protocol is structural and names no framework. A UniLab environment has
+    these members as it is, and an adapter around any other batched environment
+    only has to provide them: the library imports nothing from UniLab and does
+    not need it installed. The learner's acceleration (CUDA-graph replay of every
+    update, device-side statistics, asynchronous metric reads) does not depend on
+    what runs behind :meth:`step`; the library guide lists what an adapter does
+    to keep the collect step free of host synchronization.
+    """
+
+    @property
+    def num_envs(self) -> int:
+        """The number of batched environments, the rows of every record tensor."""
+        ...
+
+    @property
+    def device(self) -> torch.device:
+        """The device of the actions the environment takes and of the records it publishes."""
+        ...
+
+    @property
+    def state(self) -> SuperMimicState | None:
+        """The current state, whose ``info`` carries the ``supermimic_state`` record.
+
+        ``None`` before :meth:`init_state` has run.
+        """
+        ...
+
+    def init_state(self) -> SuperMimicState:
+        """Reset every environment and return the state at the episode starts."""
+        ...
+
+    def step(self, actions: torch.Tensor) -> SuperMimicState:
+        """Advance every environment by one control step.
+
+        The returned state's ``info`` carries the transition record of the step
+        (its landing state is the state before the reset of the rows whose
+        ``done`` is set) and the ``supermimic_state`` record of what follows.
+        """
+        ...
 
     @property
     def supermimic_mdp(self) -> SuperMimicMdp:
@@ -84,5 +141,6 @@ __all__ = [
     "MarginExamEnv",
     "SuperMimicActor",
     "SuperMimicEnv",
+    "SuperMimicState",
     "get_supermimic_mdp",
 ]

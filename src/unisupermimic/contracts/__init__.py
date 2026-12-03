@@ -49,6 +49,7 @@ from unisupermimic.contracts.env import (
     MarginExamEnv,
     SuperMimicActor,
     SuperMimicEnv,
+    SuperMimicState,
     get_supermimic_mdp,
 )
 from unisupermimic.contracts.mdp import MdpBase, SuperMimicMdp
@@ -88,6 +89,7 @@ __all__ = [
     "SuperMimicActor",
     "SuperMimicEnv",
     "SuperMimicMdp",
+    "SuperMimicState",
     "TensorSpec",
     "aux_specs",
     "frame_fields",

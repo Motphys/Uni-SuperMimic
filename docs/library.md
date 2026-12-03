@@ -13,7 +13,7 @@ only when the task has it:
 | a **state codec** | task | `StateCodec` protocol, `FloatingBaseCodec` (a floating-base robot, or a free body with `num_joints=0`) |
 | a **reward** | task | `MdpBase`: the defaults of every other head |
 | the heads the task does have: observation, goal, soft termination, critic features, context, auxiliary tensors, ... | task, overriding the defaults | `SuperMimicMdp` protocol |
-| an **environment** publishing `s`, `a`, `r`, `s1`, `done` per step | task (on UniLab) | record schemas and fail-closed validation of the required fields |
+| an **environment** publishing `s`, `a`, `r`, `s1`, `done` per step | task (any tensor-native environment) | record schemas and fail-closed validation of the required fields |
 | an **actor** (optional) | task | the default `Policy`, goal-conditioned or goal-less |
 | the learner, replay, optimizer, graphs, checkpoints, loop | — | `SuperMimicLearner`, `ReplayBuffer`, `MuonAdam`, `CapturedUpdate` |
 
@@ -24,7 +24,7 @@ two more in full: a fixed-base arm holding an object and a one-tensor retargetin
 task.
 
 ```bash
-pip install unisupermimic                  # torch and UniLab's env contract
+pip install unisupermimic                  # torch, numpy and rich: no simulator, no UniLab
 pip install "unisupermimic[tensorboard]"   # + the reference training sink
 ```
 
@@ -127,8 +127,13 @@ call into an error while the learner runs.
 
 ### Environment records
 
-The environment is a UniLab tensor-native env (`EnvProtocol`) with a
-`supermimic_mdp` property. Each step it publishes two dictionaries of
+The environment satisfies `unisupermimic.contracts.SuperMimicEnv`, a structural
+protocol that names no framework: `num_envs`, `device`, `init_state()`,
+`step(actions)`, `state` (the state object needs nothing but an `info` mapping,
+`SuperMimicState`) and the `supermimic_mdp` property. A UniLab environment has
+these members as it is; any other batched environment provides them through an
+adapter (see [below](#an-environment-of-another-framework)). Each step it
+publishes two dictionaries of
 `(num_envs, ...)` tensors on its device. The learner requires five fields and
 leaves everything else alone:
 
@@ -163,6 +168,40 @@ tensors (see the G1 environment's fixed-address carriers in
 Exams (`SuperMimicConfig.exam_frac`) need the `ExamEnv` hook
 `enable_supermimic_exams(num_rows)`; margin mode (`exam_margin`) also needs
 `configure_supermimic_exam_margin(...)` and `refresh_supermimic_exam_clips(...)`.
+
+### An environment of another framework
+
+The protocol is structural and the library imports nothing from UniLab:
+`pip install unisupermimic` brings torch, numpy and rich, and a UniLab
+environment satisfies `SuperMimicEnv` as it is. Any other batched, tensor-native
+environment — mjlab's, or a simulator of your own — drives the learner through an
+adapter that provides the members above. The learner's acceleration does not
+depend on what runs behind `step`: the CUDA-graph replay of every update, the
+device-side statistics and the asynchronous metric reads are the same on any of
+them. What the step itself costs is the environment's own. An adapter that wants
+the collect step to stay asynchronous keeps to the rules the G1 environment
+follows:
+
+- **Shapes and devices are fixed.** Every record tensor is `(num_envs, ...)` on
+  the environment's `device`. The learner copies each step's records into its own
+  buffers before its captured collect step reads them, so the environment may
+  hand out fresh tensors every step. A learner on another device than its
+  environment bridges the records; `device` tells it.
+- **`done` and the landing state.** `s1` is the state the step landed on, before
+  the reset of the rows whose `done` is set, and the next `supermimic_state`
+  record describes the state after that reset. An environment that resets in
+  place and returns the post-reset observation (mjlab with `auto_reset=True`) is
+  wrapped with the reset deferred: read the terminal state, publish the
+  transition, then reset those rows.
+- **Host reads serialize.** A read of a device tensor on the host inside the
+  adapter — a `.item()`, or the `.nonzero()` that finds the rows to reset — is
+  correct, but it drains the GPU before the learner issues the next step. With
+  `no_sync` on (the default) the learner runs its whole iteration without one;
+  an adapter that resets without a host read keeps the whole step asynchronous,
+  and one that cannot loses just that time.
+- **The exam hooks are optional.** `enable_supermimic_exams` (and, in margin
+  mode, `configure_supermimic_exam_margin` and `refresh_supermimic_exam_clips`)
+  stay out of the adapter as long as `exam_frac` is zero.
 
 ### The actor
 

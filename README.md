@@ -15,7 +15,7 @@
 
 UniSuperMimic brings [SuperMimic](https://supermimic.github.io) to **UniLab** in two parts:
 
-- **`unisupermimic`**, a pip-installable library holding the learner: one differentiable world model, imagination, a critic and a policy, with the whole training loop — CUDA-graph replay of every update, device-side statistics, asynchronous metric reads, checkpoints. Any task that provides the contract trains on it; the task decides the state layout, the differentiable reward and the goal.
+- **`unisupermimic`**, a pip-installable library holding the learner: one differentiable world model, imagination, a critic and a policy, with the whole training loop — CUDA-graph replay of every update, device-side statistics, asynchronous metric reads, checkpoints. Any task that provides the contract trains on it; the task decides the state layout, the differentiable reward and the goal. The library imports nothing from UniLab: an environment of another framework (mjlab, or your own simulator) plugs in through a small adapter.
 - **The G1 reference application** (`tasks/g1_super_mimic`, distribution `unisupermimic-g1`): Unitree G1 whole-body tracking with **mjwarp, MuJoCo, and Motrix** backends, pipelines for the 40-clip LAFAN1 set and the 129,487-clip BONES-SEED compact library, and entry points for training and deterministic full-library evaluation. It is the library's first customer and its acceptance test.
 
 ### Highlights
@@ -43,7 +43,7 @@ Paper: [*SuperMimic: Scaling Humanoid Whole-Body Control with One Differentiable
 ## The Library
 
 ```bash
-pip install unisupermimic              # the learner: torch and UniLab's env contract
+pip install unisupermimic              # the learner: torch, numpy and rich — no simulator, no UniLab
 pip install "unisupermimic[tensorboard]"  # plus the reference training sink
 ```
 
@@ -66,7 +66,8 @@ class TrackingMdp(MdpBase):  # the task's differentiable heads over a floating-b
     def reward(self, state, aux, action, previous_action): ...
     def soft_termination(self, state, aux): ...
 
-# env: a UniLab tensor env publishing info["supermimic_state"] and info["supermimic"]
+# env: any batched tensor env (a UniLab one as is, mjlab or your own through an adapter)
+#      publishing info["supermimic_state"] and info["supermimic"]
 learner = SuperMimicLearner(env, SuperMimicConfig(horizon=32, pi_ema=0.995), "runs/track", seed=0)
 learner.train(run=RunConfig(iterations=8000), sink=SuperMimicLogger(env_name="G1", num_envs=env.num_envs, log_dir="runs/track"))
 policy = learner.pi_avg.module  # the deployed (EMA) policy; the codec and MDP replay it

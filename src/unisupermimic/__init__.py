@@ -24,7 +24,13 @@ if TYPE_CHECKING:
         invariant_features,
         unflatten_state,
     )
-    from unisupermimic.contracts.env import ExamEnv, MarginExamEnv, SuperMimicActor, SuperMimicEnv
+    from unisupermimic.contracts.env import (
+        ExamEnv,
+        MarginExamEnv,
+        SuperMimicActor,
+        SuperMimicEnv,
+        SuperMimicState,
+    )
     from unisupermimic.contracts.mdp import MdpBase, SuperMimicMdp
     from unisupermimic.contracts.schema import TensorSpec
     from unisupermimic.inference import ActorRunner, ObservationHistory
@@ -81,6 +87,7 @@ _LAZY_ATTRS: dict[str, str] = {
     "SuperMimicLearner": "unisupermimic.training.learner",
     "SuperMimicLogger": "unisupermimic.training.logger",
     "SuperMimicMdp": "unisupermimic.contracts.mdp",
+    "SuperMimicState": "unisupermimic.contracts.env",
     "TensorSpec": "unisupermimic.contracts.schema",
     "TrainingSink": "unisupermimic.training.sink",
     "unflatten_state": "unisupermimic.contracts.codec",
@@ -119,6 +126,7 @@ __all__ = [
     "SuperMimicLearner",
     "SuperMimicLogger",
     "SuperMimicMdp",
+    "SuperMimicState",
     "TensorSpec",
     "TrainingSink",
     "WorldModel",

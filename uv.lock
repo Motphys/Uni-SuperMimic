@@ -2263,9 +2263,10 @@ name = "unisupermimic"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
+    { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
+    { name = "numpy", version = "2.5.4", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
     { name = "rich" },
     { name = "torch" },
-    { name = "unilab" },
 ]
 
 [package.optional-dependencies]
@@ -2287,10 +2288,10 @@ dev = [
 
 [package.metadata]
 requires-dist = [
+    { name = "numpy" },
     { name = "rich", specifier = ">=13.0" },
     { name = "tensorboard", marker = "extra == 'tensorboard'", specifier = ">=2.21.0" },
     { name = "torch", specifier = ">=2.9,<2.15" },
-    { name = "unilab", specifier = ">=1.6.4,<2" },
 ]
 provides-extras = ["tensorboard"]
 

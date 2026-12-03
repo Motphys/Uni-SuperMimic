@@ -5,12 +5,16 @@ from __future__ import annotations
 
 import csv
 import os
+import platform
+import re
+import subprocess
 import sys
 import time
 from collections import deque
 from pathlib import Path
 from typing import Any
 
+import torch
 from rich import box
 from rich.console import Console, Group
 from rich.live import Live
@@ -54,12 +58,60 @@ _PHASE_JOINT = "joint"
 _PHASE_LABELS = {_PHASE_WM: "WM-only", _PHASE_JOINT: "Joint"}
 
 
-def _device_info_line() -> str:
-    """UniLab's one-line device description, or an empty line."""
+def _cpu_model() -> str:
+    """The CPU model: ``/proc/cpuinfo`` on Linux, ``sysctl`` on macOS, else what ``platform`` knows."""
     try:
-        from unilab.utils.device import get_device_info_line
+        with open("/proc/cpuinfo", encoding="utf-8") as handle:
+            match = re.search(r"^model name\s*:\s*(.+)$", handle.read(), re.MULTILINE)
+        if match:
+            return match.group(1).strip()
+    except OSError:
+        pass
+    if platform.system() == "Darwin":
+        try:
+            model = subprocess.check_output(
+                ["sysctl", "-n", "machdep.cpu.brand_string"],
+                text=True,
+                stderr=subprocess.DEVNULL,
+            )
+        except (OSError, subprocess.SubprocessError):
+            model = ""
+        if model.strip():
+            return model.strip()
+    return platform.processor() or "unknown"
 
-        return str(get_device_info_line())
+
+def _gpu_names() -> list[str]:
+    """The CUDA (or ROCm) devices torch sees, with their memory, and Apple's MPS when it is there."""
+    names = []
+    for index in range(torch.cuda.device_count()):
+        properties = torch.cuda.get_device_properties(index)
+        names.append(f"{properties.name} ({properties.total_memory / (1 << 30):.0f} GB)")
+    if torch.backends.mps.is_available():
+        names.append("Apple MPS")
+    return names
+
+
+def _memory_total() -> str:
+    """The installed memory from ``/proc/meminfo``, or ``unknown`` elsewhere."""
+    try:
+        with open("/proc/meminfo", encoding="utf-8") as handle:
+            match = re.search(r"^MemTotal:\s*(\d+)\s*kB", handle.read(), re.MULTILINE)
+        if match:
+            return f"{int(match.group(1)) / (1 << 20):.0f} GB"
+    except OSError:
+        pass
+    return "unknown"
+
+
+def _device_info_line() -> str:
+    """One line with the CPU, the GPUs torch sees and the memory, or an empty line."""
+    try:
+        gpus = _gpu_names() or ["none"]
+        return (
+            f"CPU: {_cpu_model()} ({os.cpu_count() or 'unknown'} cores) | "
+            f"GPU: {', '.join(gpus)} | Memory: {_memory_total()}"
+        )
     except Exception:
         return ""
 

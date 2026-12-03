@@ -15,7 +15,7 @@
 
 UniSuperMimic 由两部分组成，把 [SuperMimic](https://supermimic.github.io) 带到 **UniLab** 上：
 
-- **`unisupermimic`**：可通过 pip 安装的库，内容是 learner 本身——一个可微世界模型、想象 rollout、critic 与策略，以及完整的训练循环（每次更新都以 CUDA 图重放、设备端统计、异步读取指标、检查点）。任何满足契约的任务都能在它上面训练；状态布局、可微奖励和目标由任务自己决定。
+- **`unisupermimic`**：可通过 pip 安装的库，内容是 learner 本身——一个可微世界模型、想象 rollout、critic 与策略，以及完整的训练循环（每次更新都以 CUDA 图重放、设备端统计、异步读取指标、检查点）。任何满足契约的任务都能在它上面训练；状态布局、可微奖励和目标由任务自己决定。库不导入 UniLab 的任何东西：别的框架的环境（mjlab 或你自己的仿真器）通过一个小适配器接入。
 - **G1 参考应用**（`tasks/g1_super_mimic`，发行版名 `unisupermimic-g1`）：Unitree G1 全身运动跟踪，支持 **mjwarp、MuJoCo 和 Motrix** 后端，包含覆盖 40 段 LAFAN1 与 129,487 段 BONES-SEED 紧凑动作库的数据管线，以及训练和确定性全库评估入口。它既是这个库的第一个使用者，也是它的验收用例。
 
 ### 特性亮点
@@ -43,7 +43,7 @@ UniSuperMimic 由两部分组成，把 [SuperMimic](https://supermimic.github.io
 ## 库
 
 ```bash
-pip install unisupermimic                    # learner：torch 与 UniLab 的环境契约
+pip install unisupermimic                    # learner：torch、numpy 与 rich——不含仿真器，也不需要 UniLab
 pip install "unisupermimic[tensorboard]"     # 再加上参考的训练日志 sink
 ```
 
@@ -66,7 +66,8 @@ class TrackingMdp(MdpBase):  # 任务的可微头，定义在浮基状态上
     def reward(self, state, aux, action, previous_action): ...
     def soft_termination(self, state, aux): ...
 
-# env：一个 UniLab 张量环境，发布 info["supermimic_state"] 与 info["supermimic"]
+# env：任意批量化张量环境（UniLab 的直接用；mjlab 或自己的经适配器），
+#      发布 info["supermimic_state"] 与 info["supermimic"]
 learner = SuperMimicLearner(env, SuperMimicConfig(horizon=32, pi_ema=0.995), "runs/track", seed=0)
 learner.train(run=RunConfig(iterations=8000), sink=SuperMimicLogger(env_name="G1", num_envs=env.num_envs, log_dir="runs/track"))
 policy = learner.pi_avg.module  # 部署用的（EMA）策略；codec 与 MDP 负责回放它
