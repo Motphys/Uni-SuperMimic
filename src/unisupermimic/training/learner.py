@@ -21,7 +21,6 @@ import numpy as np
 import torch
 import torch.nn as nn
 from torch.optim.swa_utils import AveragedModel, get_ema_multi_avg_fn
-from unilab.base.contracts.env import EnvProtocol
 
 from unisupermimic.config import RunConfig, SuperMimicConfig
 from unisupermimic.contracts import (

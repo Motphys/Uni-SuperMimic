@@ -12,7 +12,7 @@ module-name = "unisupermimic"
 [project]
 name = "unisupermimic"
 version = "0.1.0"
-description = "SuperMimic for UniLab: one differentiable world model, trained on any task that provides the contract"
+description = "SuperMimic as a library: one differentiable world model, trained on any task that provides the contract"
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE", "LICENSES/*"]
@@ -27,15 +27,17 @@ classifiers = [
     "Programming Language :: Python :: 3.13",
     "Topic :: Scientific/Engineering :: Artificial Intelligence",
 ]
-# The library needs only UniLab's tensor-native env contract, torch and the
-# console widgets of its reference logger; the simulation backends, the task
+# The library needs only torch, numpy (the checkpointed RNG state) and the
+# console widgets of its reference logger: the environment protocol is
+# structural and names no framework, so a task on UniLab, on mjlab or on its own
+# simulator installs the library alone. The simulation backends, the task
 # assets and the training entrypoints belong to the downstream task packages
 # (see tasks/).
 dependencies = [
-    "unilab>=1.6.4,<2",
+    "numpy",
     "rich>=13.0",
-    # torch and its ROCm triton are direct requirements here (not only via
-    # unilab) because uv applies tool.uv.sources to direct dependencies only.
+    # torch and its ROCm triton are direct requirements here because uv applies
+    # tool.uv.sources to direct dependencies only.
     # triton-rocm supplies the AMD backend; triton supplies the Python core.
     "torch>=2.9,<2.15",
     "triton==3.8.0 ; sys_platform == 'linux' and platform_machine == 'x86_64'",

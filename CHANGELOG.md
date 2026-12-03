@@ -3,6 +3,13 @@
 UniSuperMimic follows [Semantic Versioning](https://semver.org/). Every user-visible change lands under `Unreleased` with an English entry followed by its Chinese translation; release maintainers rename the section at release time.
 UniSuperMimic 遵循[语义化版本](https://semver.org/)。每项用户可见的变更先记录在 `Unreleased` 下（英文在前、中文在后），发版时由维护者改写为版本号。
 
+## Unreleased
+
+### Changed / 变更
+
+- The library no longer depends on UniLab: `pip install unisupermimic` brings torch, numpy and rich only. The environment protocol (`unisupermimic.contracts.SuperMimicEnv`, with the new `SuperMimicState`) is structural and names no framework, so a UniLab environment fits as it is and any other batched, tensor-native environment (mjlab, a simulator of your own) drives the learner through an adapter with the same CUDA-graph acceleration; the library guide describes what an adapter does. NumPy, which the learner needs for the checkpointed RNG state, was only pulled in through UniLab before and is now a declared dependency. The reference logger's device line no longer comes from UniLab.
+  库不再依赖 UniLab：`pip install unisupermimic` 只带入 torch、numpy 与 rich。环境协议（`unisupermimic.contracts.SuperMimicEnv`，以及新增的 `SuperMimicState`）是结构化的、不指明框架，UniLab 的环境原样可用，其他批量化张量环境（mjlab、自己的仿真器）通过适配器驱动 learner，加速完全相同；库指南写明了适配器要做什么。learner 读写检查点里的 RNG 状态需要 NumPy，此前只是经由 UniLab 间接带入，现在成为显式依赖。参考 logger 的设备信息行不再来自 UniLab。
+
 ## 0.1.0 (2026-12-03)
 
 ### Added / 新增

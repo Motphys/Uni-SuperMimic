@@ -14,16 +14,11 @@ import pytest
 import unisupermimic
 
 PACKAGE = Path(unisupermimic.__file__).resolve().parent
-# The library depends on UniLab's env contract and torch only: no simulator, no
-# Manager-Based runtime, no task code, and tensorboard only inside the optional sink.
+# The library depends on torch, numpy and rich only: no UniLab (its environment protocol is
+# structural, so a task on UniLab, on mjlab or on its own simulator needs nothing more), no
+# simulator, no task code, and tensorboard only inside the optional sink.
 FORBIDDEN_IMPORTS = (
-    "unilab.envs",
-    "unilab.managers",
-    "unilab.tasks",
-    "unilab.training",
-    "unilab.scripts",
-    "unilab.base.backend",
-    "unilab.rl",
+    "unilab",
     "unisim",
     "mujoco",
     "warp",
@@ -110,7 +105,7 @@ def test_library_modules_do_not_import_the_runtime_or_task_code() -> None:
     assert violations == [], f"the library imports beyond its contract: {violations}"
 
 
-def test_library_needs_only_unilab_torch_and_rich() -> None:
+def test_library_needs_only_torch_numpy_and_rich() -> None:
     requires = importlib.metadata.requires("unisupermimic") or []
     names = [re.split(r"[ ;\[(<>!=~]", require)[0] for require in requires]
     base = {
@@ -119,6 +114,38 @@ def test_library_needs_only_unilab_torch_and_rich() -> None:
     extras = {require.split(";")[0].strip() for require in requires if "extra ==" in require}
     # The ROCm dependency profile (pyproject.rocm.toml) adds torch's ROCm triton as two direct
     # requirements; nothing else belongs to the library.
-    required = {"unilab", "rich", "torch"}
+    required = {"numpy", "rich", "torch"}
     assert required <= base <= required | {"triton", "triton-rocm"}, base
     assert extras == {"tensorboard>=2.21.0"}, extras
+
+
+def test_the_library_runs_without_unilab(tmp_path, monkeypatch) -> None:
+    """With every ``import unilab`` failing, a task that provides the protocol itself trains and logs.
+
+    The fake environment is such a task: it implements ``num_envs``, ``init_state``, ``step``,
+    ``state`` and ``supermimic_mdp`` on its own. The learner's default switches stay on, so the
+    run takes the CUDA-graph paths where there is a CUDA device.
+    """
+    import torch
+
+    from tests.fakes import FakeEnv, make_config, make_run
+    from unisupermimic import SuperMimicLearner, SuperMimicLogger
+    from unisupermimic.training.logger import _device_info_line
+
+    monkeypatch.setitem(sys.modules, "unilab", None)
+    with pytest.raises(ImportError):
+        import unilab  # noqa: F401
+
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    config = make_config()
+    sink = SuperMimicLogger(env_name="FakeEnv", num_envs=4, log_dir=tmp_path, console=False)
+    learner = SuperMimicLearner(FakeEnv(num_envs=4, device=device), config, tmp_path / "run")
+    try:
+        learner.train(
+            run=make_run(iterations=2), sink=sink
+        )  # ``train`` finishes and closes the sink
+    finally:
+        learner.close()
+    warmup = max(config.warmup_steps, learner.mdp.history_length, config.wm_window)
+    assert learner.sim_steps == 4 * (warmup + 2)  # the warm-up, then one collect step per iteration
+    assert _device_info_line().startswith("CPU: ")

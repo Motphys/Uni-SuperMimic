@@ -23,8 +23,8 @@ DEPENDENCIES = re.compile(r"^dependencies = \[\n(?P<items>.*?)^\]\n", re.M | re.
 TORCH_REQUIREMENT = re.compile(r'^[ \t]*"torch(?=[>=<~!\[])[^\n]*\n', re.M)
 UV_SOURCES = re.compile(r"^\[tool\.uv\.sources\]\n", re.M)
 
-ROCM_DEPENDENCIES = """    # torch and its ROCm triton are direct requirements here (not only via
-    # unilab) because uv applies tool.uv.sources to direct dependencies only.
+ROCM_DEPENDENCIES = """    # torch and its ROCm triton are direct requirements here because uv applies
+    # tool.uv.sources to direct dependencies only.
     # triton-rocm supplies the AMD backend; triton supplies the Python core.
     "torch>=2.9,<2.15",
     "triton==3.8.0 ; sys_platform == 'linux' and platform_machine == 'x86_64'",
