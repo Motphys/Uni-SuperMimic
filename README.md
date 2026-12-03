@@ -107,7 +107,7 @@ tasks/g1_super_mimic/              # the G1 application (distribution: unisuperm
 │   └── tests/                     # application tests (task, environments, evaluation)
 docs/                              # Library guide, result curves, MP4, GIF
 tools/                             # Asset preparation, checkpoint averaging, plots
-CHANGELOG.md, LICENSE, LICENSES/, NOTICE, pyproject.toml, uv.lock, Makefile
+CHANGELOG.md, LICENSE, LICENSES/, pyproject.toml, uv.lock, Makefile
 ```
 
 ## G1 Reference Application
@@ -347,4 +347,4 @@ uv run tools/prepare_supermimic_assets.py --validate-only
 
 ## License
 
-The repository code is released under [Apache-2.0](LICENSE). The Newton-Schulz orthogonalization and the learning-rate adjustment of the Muon optimizer follow PyTorch (BSD-3-Clause; `LICENSES/BSD-3-PyTorch.txt`). The reference implementations' MIT licenses and original copyright notices are preserved in `LICENSES/MIT-supermimic.txt` and `LICENSES/MIT-supermimic-reproduced.txt`; see also [NOTICE](NOTICE). UniLab, UniSim, MuJoCo/mjwarp, MotrixSim, and the datasets retain their respective upstream licenses. This repository does not relicense those external dependencies or downloaded assets.
+The repository code is released under [Apache-2.0](LICENSE); Copyright 2026 Motphys. The implementation was developed with reference to the SuperMimic reference code in `supermimic_vibed`, the BONES-SEED data pipeline was adapted from SuperMimic-Reproduced, and the training logger is adapted from UniLab's logging (Apache-2.0); their licenses and original copyright notices are preserved in `LICENSES/`. The Newton-Schulz orthogonalization and the learning-rate adjustment of the Muon optimizer follow PyTorch (BSD-3-Clause; `LICENSES/BSD-3-PyTorch.txt`). UniLab and UniSim are separate upstream projects under Apache-2.0; MuJoCo/mjwarp, MotrixSim, and the datasets keep their own licenses. This repository does not relicense those external dependencies or downloaded assets.

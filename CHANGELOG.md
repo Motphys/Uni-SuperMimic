@@ -32,6 +32,8 @@ UniSuperMimic 遵循[语义化版本](https://semver.org/)。每项用户可见�
   评测器从 run 的契约快照构建环境：动作库（同一库在不同 checkout 根目录下解析到本地路径）、目标窗口、历史长度、编解码器开关与网络宽度，评测一个 run 无需重述其设置。run 目录下的 `args.json` 只包含 learner 设置；完整配置在 run 的 Hydra 快照里。
 - `train_log.csv` writes its header whenever the file is empty (a resumed run whose log was removed gets one) and never a second one.
   `train_log.csv` 在文件为空时写表头（日志被删后续训的 run 也会得到表头），且不会写第二个。
+- `LICENSE` names the copyright holder (Copyright 2026 Motphys). The `NOTICE` file is gone: the License section of the README carries the attribution it held, and the distributions ship `LICENSE` and `LICENSES/` (the licenses of the adapted code).
+  `LICENSE` 写明版权方（Copyright 2026 Motphys）。`NOTICE` 文件移除：README 的 License 一节承载其署名信息，发行包携带 `LICENSE` 与 `LICENSES/`（改编代码的许可）。
 
 ### Removed / 移除
 

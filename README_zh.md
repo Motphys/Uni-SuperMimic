@@ -107,7 +107,7 @@ tasks/g1_super_mimic/              # G1 应用（发行版：unisupermimic-g1）
 │   └── tests/                     # 应用测试（任务、环境、评估）
 docs/                              # 库指南、结果曲线、MP4、GIF
 tools/                             # 资产准备、检查点平均、绘图
-CHANGELOG.md, LICENSE, LICENSES/, NOTICE, pyproject.toml, uv.lock, Makefile
+CHANGELOG.md, LICENSE, LICENSES/, pyproject.toml, uv.lock, Makefile
 ```
 
 ## G1 参考应用
@@ -347,4 +347,4 @@ uv run tools/prepare_supermimic_assets.py --validate-only
 
 ## License
 
-仓库代码以 [Apache-2.0](LICENSE) 发布。Muon 优化器的 Newton-Schulz 正交化与学习率调整沿用 PyTorch（BSD-3-Clause；`LICENSES/BSD-3-PyTorch.txt`）。参考实现的 MIT 许可与原始版权声明保留在 `LICENSES/MIT-supermimic.txt` 与 `LICENSES/MIT-supermimic-reproduced.txt`；另见 [NOTICE](NOTICE)。UniLab、UniSim、MuJoCo/mjwarp、MotrixSim 及数据集保留各自的上游许可。本仓库不对这些外部依赖或下载的资产重新授权。
+仓库代码以 [Apache-2.0](LICENSE) 发布，版权所有 2026 Motphys。实现参考了 `supermimic_vibed` 中的 SuperMimic 参考代码，BONES-SEED 数据管线改编自 SuperMimic-Reproduced，训练 logger 改编自 UniLab 的日志模块（Apache-2.0）；它们的许可与原始版权声明保留在 `LICENSES/`。Muon 优化器的 Newton-Schulz 正交化与学习率调整沿用 PyTorch（BSD-3-Clause；`LICENSES/BSD-3-PyTorch.txt`）。UniLab 与 UniSim 是独立的上游项目（Apache-2.0）；MuJoCo/mjwarp、MotrixSim 及数据集保留各自的上游许可。本仓库不对这些外部依赖或下载的资产重新授权。
