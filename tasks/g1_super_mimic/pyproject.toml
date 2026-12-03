@@ -32,7 +32,7 @@ dependencies = [
 mjwarp = ["unilab[mjwarp]==1.6.4"]
 
 [project.scripts]
-unisupermimic-train = "unisupermimic_g1.scripts.train_supermimic:hydra_main"
+unisupermimic-train = "unisupermimic_g1.scripts.train_supermimic:cli"
 unisupermimic-eval = "unisupermimic_g1.tasks.g1_super_mimic.evaluate:main"
 unisupermimic-video = "unisupermimic_g1.tasks.g1_super_mimic.render:main"
 unisupermimic-boneseed = "unisupermimic_g1.data.boneseed:main"

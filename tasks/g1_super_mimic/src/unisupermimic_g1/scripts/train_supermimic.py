@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sys
 from dataclasses import asdict, fields
 from pathlib import Path
 from typing import Any
@@ -251,5 +252,14 @@ def hydra_main(cfg: DictConfig) -> None:
     main(cfg)
 
 
-if __name__ == "__main__":
+def cli() -> None:
+    """Select the optional positional recipe before Hydra parses its flags and overrides."""
+    if sys.argv[1:2] == ["joint-attention"]:
+        sys.argv[1:2] = ["--config-name", "joint_attention"]
+    if "--help" in sys.argv[1:] or "-h" in sys.argv[1:]:
+        print("Usage: unisupermimic-train [joint-attention] [Hydra options and overrides]\n")
     hydra_main()
+
+
+if __name__ == "__main__":
+    cli()

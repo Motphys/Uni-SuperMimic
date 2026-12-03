@@ -1,5 +1,6 @@
 """Hydra and checkpoint routing tests for the SuperMimic entrypoint."""
 
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -20,6 +21,7 @@ from unisupermimic_g1.scripts.train_supermimic import (
     build_env_override,
     build_learner_config,
     build_run_config,
+    cli,
     main,
     resolve_supermimic_checkpoint,
 )
@@ -35,6 +37,15 @@ def _compose(backend: str = "mjwarp", *, recipe: str = "config") -> Any:
     GlobalHydra.instance().clear()
     with initialize_config_dir(config_dir=str(conf_dir), version_base="1.3"):
         return compose(recipe, overrides=[f"task=g1_super_mimic/{backend}"])
+
+
+def test_joint_attention_cli_accepts_hydra_overrides(monkeypatch, capsys) -> None:
+    args = ["unisupermimic-train", "joint-attention", "--cfg", "job", "algo.iterations=4000"]
+    monkeypatch.setattr(sys, "argv", args)
+    cli()
+    cfg = OmegaConf.create(capsys.readouterr().out)
+    assert cfg.algo.policy_type == "joint"
+    assert cfg.algo.iterations == 4000
 
 
 def test_joint_boneseed_training_recipe() -> None:

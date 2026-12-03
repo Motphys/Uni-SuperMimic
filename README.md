@@ -240,7 +240,7 @@ CUDA_VISIBLE_DEVICES=0 uv run unisupermimic-train \
 
 The quoted Hydra list contains one library file, not one motion clip; clip metadata is read from the library. Keep this dataset override when resuming or evaluating a BONES-SEED run through `unisupermimic-train`.
 
-To train the speedrun-style Joint Attention actor on BONES-SEED, run `uv run unisupermimic-train --config-name joint_attention`.
+To train the speedrun-style Joint Attention actor on BONES-SEED, run `uv run unisupermimic-train joint-attention`.
 
 ### Backend and Other Options
 
