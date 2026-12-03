@@ -22,6 +22,7 @@ UniSuperMimic brings [SuperMimic](https://supermimic.github.io) to **UniLab** in
 
 - **BONES-SEED at scale**: download, convert, filter, pack, train on, and deterministically evaluate a 129,487-clip / 47.3M-frame motion library from one repository.
 - **Graph-captured fixed-shape autoreset**: unilab 1.6.4 pins body-packet storage across resets and publishes caller-owned step outputs, so the reset segment runs as a replayed CUDA graph — the default 8,000-iteration BONES-SEED recipe trains in **about 15 minutes on one RTX 4090** or **about 14 minutes on one RTX 5090**, one-off compilation excluded (mean of 3 seeds per GPU: 0.9313 and 0.9300 full-library norm return, 99.8% clip success rate).
+- **Joint Attention policy**. The G1 actor attends jointly to reference and history frames using MetaCircle AI’s Joint token policy. It reached 0.9350 normalized return on BONES-SEED in 8.90 minutes on one RTX 5090 (4,000 iterations, seed 0). [SuperMimic Speedrun](https://github.com/MetaCircleAI/supermimic-speedrun)
 - **Single-GPU efficiency**: mjwarp, MuJoCo, and Motrix all support an efficient one-GPU workflow; learner throughput reaches ~8.8 it/s on one RTX 4090 and ~9.7 it/s on one RTX 5090 with the graph-captured autoreset chain and the learner-side CUDA graphs. With the physics on the host CPU instead (MuJoCo or Motrix, Ryzen 9 9950X), the same recipe still trains in **about 24 minutes on one RTX 4090**.
 - **Three simulation backends**: switch between mjwarp, MuJoCo, and Motrix without changing the policy or dataset configuration.
 
@@ -35,7 +36,7 @@ UniSuperMimic brings [SuperMimic](https://supermimic.github.io) to **UniLab** in
   <img src="docs/assets/time_comparison.png" alt="Training wall-clock time versus reported tracking score across SuperMimic projects" width="95%">
 </p>
 
-<p align="center"><em>Training wall-clock time to the reported result, with each project's reported tracking score (log-scale time axis). The UniSuperMimic rows run the same default recipe on different hardware and simulation backends (the mjwarp rows on RTX 4090 and RTX 5090 are 3-seed means, the others single seed); MuJoCo and Motrix simulate on the CPU with the learner on the GPU; UniSuperMimic training times exclude one-off compilation. Historical runs and ablations are archived in <a href="docs/results_history.md">docs/results_history.md</a>.</em></p>
+<p align="center"><em>Training wall-clock time to the reported result, with each project's reported tracking score (log-scale time axis). USM (MLP) times exclude one-off compilation. Its two mjwarp scores are three-seed means, and its CPU simulation runs use one seed. USM (Joint Attention) shows the 4,000-iteration checkpoints from one run per GPU, including in-loop compilation. The purple row shows MetaCircle AI’s 1,600-iteration H100 record. Historical runs and ablations are archived in <a href="docs/results_history.md">docs/results_history.md</a>.</em></p>
 
 Paper: [*SuperMimic: Scaling Humanoid Whole-Body Control with One Differentiable World Model*](https://arxiv.org/abs/2610.28480), Qiayuan Liao et al.
 
@@ -240,6 +241,16 @@ CUDA_VISIBLE_DEVICES=0 uv run unisupermimic-train \
 
 The quoted Hydra list contains one library file, not one motion clip; clip metadata is read from the library. Keep this dataset override when resuming or evaluating a BONES-SEED run through `unisupermimic-train`.
 
+### Train Joint Attention on BONES-SEED
+
+Run the following command after preparing the G1 assets and the compact motion library at `data/library/bones_seed_compact.pt`.
+
+```bash
+CUDA_VISIBLE_DEVICES=0 uv run unisupermimic-train joint-attention
+```
+
+The recipe uses 4,096 mjwarp environments and saves a checkpoint every 2,000 iterations. It trains for 4,000 iterations by default. To run the 8,000-iteration experiment, append `algo.iterations=8000`.
+
 ### Backend and Other Options
 
 The backend selection is independent of the dataset. For example, the following commands use the default LAFAN1 library; add the BONES-SEED motion-file override to use that library instead:
@@ -350,6 +361,20 @@ The same default recipe also runs with the physics on the host CPU: `task=g1_sup
 | `task=g1_super_mimic/motrix` | Motrix (CPU) | 1× MI300X | **0.9321** | **0.9278** | **255** | **99.80%** | **36.0 min** |
 
 Steady-state throughput is ~5.4 it/s (MuJoCo) and ~5.7 it/s (Motrix) on the RTX 4090, with the GPU busy about half of the time, and ~4.7 and ~3.7 it/s on the MI300X (the ROCm notes in the Installation section say what limits that host). The comparison figure above also lists single-seed runs of both backends on M5 Ultra, measured on main before #72 and #74.
+
+### Joint Attention on BONES-SEED
+
+Each run used learner seed 0. We evaluated each checkpoint from frame zero across all 129,487 clips. At 8,000 iterations on the RTX 4090, Joint Attention reduced failed clips from 235 to 177 and took about three more minutes to train than the MLP.
+
+| Policy | GPU | Iterations | Mean normalized return | Failed clips | Training time (min) |
+|---|---|---:|---:|---:|---:|
+| MLP | RTX 4090 | 8,000 | 0.9300 | 235 | 16.96 |
+| Joint Attention | RTX 4090 | 4,000 | 0.9353 | 319 | 10.23 |
+| Joint Attention | RTX 5090 | 4,000 | 0.9350 | 237 | 8.90 |
+| Joint Attention | RTX 4090 | 8,000 | 0.9453 | 177 | 20.12 |
+| Joint Attention | RTX 5090 | 8,000 | 0.9455 | 180 | 17.46 |
+
+Training time is cumulative learner wall time, including compilation inside the training loop. Evaluation was timed separately. The RTX 5090 run reused the compiler cache from an earlier run.
 
 ## Tests
 

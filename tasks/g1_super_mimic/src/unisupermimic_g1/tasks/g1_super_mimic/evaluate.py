@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING, Any, cast
 import torch
 from omegaconf import OmegaConf
 
-from unisupermimic import CHECKPOINT_FORMAT, Policy
+from unisupermimic import CHECKPOINT_FORMAT, JointTokenPolicy, Policy
 from unisupermimic.contracts import STATE_KEY, TRANSITION_KEY, spec_mismatches, task_spec
 from unisupermimic.inference import ActorRunner
 from unisupermimic_g1.tasks.g1_super_mimic.env import SUPPORTED_BACKENDS
@@ -74,20 +74,40 @@ def load_policy(
     env: SuperMimicManagerBasedRlEnv,
     checkpoint: dict,
     device: str | torch.device | None = None,
-) -> Policy:
+) -> Policy | JointTokenPolicy:
     """Build the task's goal-conditioned policy and load the checkpoint's deployed weights."""
     mdp = cast(MDP, env.supermimic_mdp)
     device = torch.device(env.device if device is None else device)
     z_dim, hidden, amp = policy_layout(checkpoint)
-    policy: Policy = Policy(
-        mdp.obs_dim,
-        mdp.goal_dim,
-        mdp.codec.action_dim,
-        hist=mdp.history_length,
-        z_dim=z_dim,
-        hidden=hidden,
-        amp_dtype=torch.bfloat16 if amp == "bf16" else None,
-    ).to(device)
+    current = checkpoint.get("format") == CHECKPOINT_FORMAT
+    args = checkpoint["config"] if current else checkpoint["args"]
+    policy: Policy | JointTokenPolicy
+    policy_type = args.get("policy_type", "mlp")
+    if policy_type == "joint":
+        widths = None if current else args.get("test_hidden_dims")
+        policy = JointTokenPolicy(
+            mdp.obs_dim,
+            mdp.goal_dim,
+            goal_frames=mdp.goal_frames,
+            hist=mdp.history_length,
+            num_joints=mdp.codec.action_dim,
+            dim=widths[0] if widths else int(args.get("joint_dim", 192)),
+            heads=int(args.get("joint_heads", 4)),
+            ff_dim=widths[-1] if widths else int(args.get("joint_ff_dim", 512)),
+            amp_dtype=torch.bfloat16 if amp == "bf16" else None,
+        ).to(device)
+    elif policy_type == "mlp":
+        policy = Policy(
+            mdp.obs_dim,
+            mdp.goal_dim,
+            mdp.codec.action_dim,
+            hist=mdp.history_length,
+            z_dim=z_dim,
+            hidden=hidden,
+            amp_dtype=torch.bfloat16 if amp == "bf16" else None,
+        ).to(device)
+    else:
+        raise ValueError(f"Unknown checkpoint policy_type: {policy_type!r}")
     policy.load_state_dict(deployed_policy_state(checkpoint))
     policy.eval()
     return policy
@@ -589,7 +609,7 @@ def main(argv: list[str] | None = None) -> None:
         # finite validation and zeroes them, which only inference mode allows then.
         with torch.inference_mode():
             env.close()
-        cast(Any, env.backend).close()
+            cast(Any, env.backend).close()
 
 
 __all__ = [

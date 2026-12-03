@@ -9,7 +9,7 @@ from __future__ import annotations
 import copy
 import csv
 import warnings
-from dataclasses import replace
+from dataclasses import asdict, replace
 
 import pytest
 import torch
@@ -34,6 +34,7 @@ from unisupermimic import (
     SuperMimicLearner,
     SuperMimicLogger,
 )
+from unisupermimic.joint_attention import JointAttentionConfig
 from unisupermimic.training.logger import TRAIN_LOG_NAME
 
 SEED = 0
@@ -849,3 +850,49 @@ def test_close_releases_the_cuda_graphs_and_train_reports_the_last_period(tmp_pa
     learner.close()
     with pytest.raises(ValueError, match="needs a RunConfig"):
         learner.train()
+
+
+def test_joint_policy_training_and_resume(tmp_path) -> None:
+    cfg = JointAttentionConfig(
+        **asdict(make_config()),
+        checkpoint_replay=True,
+        joint_dim=8,
+        joint_heads=2,
+        joint_ff_dim=16,
+    )
+    learner = SuperMimicLearner(FakeEnv(), cfg, tmp_path)
+
+    assert isinstance(learner.opt_pi, MuonAdam)
+    assert len(learner.opt_pi.muon_parameters) == 15
+    learner.collect(3)
+    learner.wm_update()
+    metrics = learner.policy_update()
+    assert all(metric.ndim == 0 and torch.isfinite(metric) for metric in metrics)
+    learner.save()
+
+    resumed = SuperMimicLearner(FakeEnv(), cfg, tmp_path / "resumed")
+    resumed.load(tmp_path / "last.pt")
+    assert (resumed.buffer.size, resumed.buffer.ptr) == (learner.buffer.size, learner.buffer.ptr)
+    for key, data in learner.buffer.data.items():
+        torch.testing.assert_close(
+            resumed.buffer.data[key][: learner.buffer.size], data[: learner.buffer.size]
+        )
+    checkpoint = torch.load(tmp_path / "last.pt", weights_only=True)
+    torch.testing.assert_close(torch.get_rng_state(), checkpoint["rng_state"]["torch_cpu"])
+    for name, value in learner.actor_module.state_dict().items():
+        torch.testing.assert_close(resumed.actor_module.state_dict()[name], value)
+
+    incompatible = SuperMimicLearner(FakeEnv(), make_config(), tmp_path / "incompatible")
+    with pytest.raises(ValueError, match="different algo.policy_type"):
+        incompatible.load(tmp_path / "last.pt")
+
+
+def test_checkpoint_can_omit_replay_and_reject_a_different_recipe(tmp_path) -> None:
+    cfg = JointAttentionConfig(**asdict(make_config()), joint_dim=8, joint_heads=2, joint_ff_dim=16)
+    learner = SuperMimicLearner(FakeEnv(), cfg, tmp_path)
+    state = learner.state_dict()
+    assert "replay" not in state
+    assert "rng_state" in state
+    changed = SuperMimicLearner(FakeEnv(), replace(cfg, pi_batch=2 * cfg.pi_batch), tmp_path)
+    with pytest.raises(ValueError, match="different algo.pi_batch"):
+        changed.load_state_dict(state)

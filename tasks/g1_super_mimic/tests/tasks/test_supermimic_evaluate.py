@@ -726,3 +726,43 @@ def test_eval_parser_accepts_backend(backend: str) -> None:
     )
 
     assert args.backend == backend
+
+
+@pytest.mark.parametrize("current_format", [False, True])
+def test_load_policy_restores_joint_architecture(current_format) -> None:
+    env = FakeEnv()
+    source = supermimic_evaluate.JointTokenPolicy(
+        3, 4, goal_frames=2, hist=3, num_joints=2, dim=8, heads=4, ff_dim=4
+    )
+    checkpoint = {
+        "pi": source.state_dict(),
+        "args": {
+            "goal_frames": 2,
+            "hist": 3,
+            "amp": "none",
+            "z_dim": 16,
+            "policy_hidden": [64, 32],
+            "policy_type": "joint",
+            "joint_dim": 192,
+            "joint_heads": 4,
+            "joint_ff_dim": 512,
+            "test_hidden_dims": [8, 4],
+        },
+    }
+
+    if current_format:
+        config = dict(checkpoint["args"], joint_dim=8, joint_ff_dim=4)
+        config.pop("test_hidden_dims")
+        checkpoint = {
+            "format": CHECKPOINT_FORMAT,
+            "config": config,
+            "models": {"policy": checkpoint["pi"]},
+        }
+    policy = supermimic_evaluate.load_policy(env, checkpoint)
+
+    assert isinstance(policy, supermimic_evaluate.JointTokenPolicy)
+    assert not policy.training
+    torch.testing.assert_close(policy.action.weight, source.action.weight)
+    obs_hist = torch.randn(2, 3, 3)
+    goal = torch.randn(2, 4)
+    torch.testing.assert_close(policy(obs_hist, goal), source(obs_hist, goal))

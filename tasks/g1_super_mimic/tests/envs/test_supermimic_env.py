@@ -317,6 +317,28 @@ def test_start_frame_sampling_stays_inside_selected_one_second_bin() -> None:
     assert bool((frames[bins == 2] == 100).all())
 
 
+def test_start_frame_sampling_avoids_terminal_only_bin() -> None:
+    motion = SimpleNamespace(
+        num_bins=2,
+        bin_start=torch.tensor([0, 50]),
+        bin_clip=torch.zeros(2, dtype=torch.long),
+        clip_end=torch.tensor([50]),
+    )
+    frames, bins = sample_start_frames(
+        motion,
+        torch.zeros(motion.num_bins),
+        torch.full((motion.num_bins,), 0.5),
+        0.99,
+        4096,
+        ManagerRng.seeded(7),
+    )
+
+    assert set(bins.tolist()) == {0, 1}
+    assert bool((frames >= 0).all())
+    assert bool((frames < 50).all())
+    assert bool((frames[bins == 1] == 49).all())
+
+
 def test_episode_return_update_bootstraps_only_truncation() -> None:
     gamma = 0.99
     bin_G = torch.tensor([1.0, 2.0, 3.0, 4.0])

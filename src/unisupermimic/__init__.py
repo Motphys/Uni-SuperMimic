@@ -27,7 +27,15 @@ if TYPE_CHECKING:
     from unisupermimic.contracts.mdp import MdpBase, SuperMimicMdp
     from unisupermimic.contracts.schema import TensorSpec
     from unisupermimic.inference import ActorRunner, ObservationHistory
-    from unisupermimic.models.networks import Critic, Policy, RunningNorm, WorldModel, mlp, run_mlp
+    from unisupermimic.models.networks import (
+        Critic,
+        JointTokenPolicy,
+        Policy,
+        RunningNorm,
+        WorldModel,
+        mlp,
+        run_mlp,
+    )
     from unisupermimic.models.optim import MuonAdam
     from unisupermimic.training.graphs import (
         CapturedUpdate,
@@ -59,6 +67,7 @@ _LAZY_ATTRS: dict[str, str] = {
     "MuonAdam": "unisupermimic.models.optim",
     "mlp": "unisupermimic.models.networks",
     "ObservationHistory": "unisupermimic.inference",
+    "JointTokenPolicy": "unisupermimic.models.networks",
     "Policy": "unisupermimic.models.networks",
     "ReplayBuffer": "unisupermimic.training.replay",
     "RunConfig": "unisupermimic.config",
@@ -96,6 +105,7 @@ __all__ = [
     "MdpBase",
     "MuonAdam",
     "ObservationHistory",
+    "JointTokenPolicy",
     "Policy",
     "ReplayBuffer",
     "RunConfig",

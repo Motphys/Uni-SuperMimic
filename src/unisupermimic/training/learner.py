@@ -9,6 +9,7 @@ publishes transitions, and optionally the actor.
 from __future__ import annotations
 
 import math
+import random
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass
@@ -16,6 +17,7 @@ from functools import partial
 from pathlib import Path
 from typing import Any, TypeVar, cast
 
+import numpy as np
 import torch
 import torch.nn as nn
 from torch.optim.swa_utils import AveragedModel, get_ema_multi_avg_fn
@@ -43,7 +45,8 @@ from unisupermimic.contracts import (
 )
 from unisupermimic.contracts.codec import StateCodec
 from unisupermimic.inference import ObservationHistory
-from unisupermimic.models.networks import Critic, Policy, WorldModel, run_mlp
+from unisupermimic.joint_attention import JointAttentionConfig
+from unisupermimic.models.networks import Critic, JointTokenPolicy, Policy, WorldModel, run_mlp
 from unisupermimic.models.optim import MuonAdam
 from unisupermimic.training.graphs import (
     CapturedUpdate,
@@ -56,6 +59,43 @@ from unisupermimic.training.graphs import (
 )
 from unisupermimic.training.replay import ReplayBuffer
 from unisupermimic.training.sink import IterationReport, LogPeriod, SilentSink, TrainingSink
+
+
+def _capture_rng_state() -> dict[str, Any]:
+    """Snapshot the host and device generators for a resumable checkpoint."""
+    numpy_state = np.random.get_state()
+    return {
+        "python": random.getstate(),
+        "numpy": [
+            numpy_state[0],
+            numpy_state[1].tolist(),
+            numpy_state[2],
+            numpy_state[3],
+            numpy_state[4],
+        ],
+        "torch_cpu": torch.get_rng_state(),
+        "torch_cuda": torch.cuda.get_rng_state_all() if torch.cuda.is_available() else None,
+    }
+
+
+def _restore_rng_state(state: dict[str, Any]) -> None:
+    """Restore the generators after all checkpoint tensors have been loaded."""
+    random.setstate(state["python"])
+    numpy_state = state["numpy"]
+    np.random.set_state(
+        (
+            numpy_state[0],
+            np.asarray(numpy_state[1], dtype=np.uint32),
+            numpy_state[2],
+            numpy_state[3],
+            numpy_state[4],
+        )
+    )
+    torch.set_rng_state(state["torch_cpu"].cpu())
+    cuda_state = state["torch_cuda"]
+    if cuda_state is not None and torch.cuda.is_available():
+        torch.cuda.set_rng_state_all([value.cpu() for value in cuda_state])
+
 
 CHECKPOINT_FORMAT = 2
 ALGORITHM = "supermimic"
@@ -345,6 +385,22 @@ class SuperMimicLearner:
             amp_dtype=config.amp_dtype,
             no_sync=config.no_sync,
         ).to(self.device)
+        if actor is None and isinstance(config, JointAttentionConfig):
+            goal_frames = getattr(self.mdp, "goal_frames", None)
+            if goal_frames is None:
+                raise ValueError("JointTokenPolicy needs a task MDP with goal_frames")
+            actor = JointTokenPolicy(
+                self.mdp.obs_dim,
+                self.mdp.goal_dim,
+                goal_frames=goal_frames,
+                hist=self.mdp.history_length,
+                num_joints=self.codec.action_dim,
+                dim=config.joint_dim,
+                heads=config.joint_heads,
+                ff_dim=config.joint_ff_dim,
+                amp_dtype=config.amp_dtype,
+                no_sync=config.no_sync,
+            )
         if actor is None:
             actor = Policy(
                 self.mdp.obs_dim,
@@ -402,6 +458,9 @@ class SuperMimicLearner:
                 ),
                 lr=config.lr,
                 betas=(0.9, 0.95),
+                muon_parameters=actor.muon_parameters()
+                if isinstance(actor, JointTokenPolicy)
+                else None,
                 fused=fused_adam,
                 capturable=self._pi_step_graph_enabled,
             )
@@ -1551,6 +1610,18 @@ class SuperMimicLearner:
             "ema_updates": self._ema_updates,
             "saved_at": time.strftime("%Y-%m-%d %H:%M:%S"),
         }
+        if optimizers and isinstance(self.config, JointAttentionConfig):
+            state["rng_state"] = _capture_rng_state()
+            if self.pi_avg is not None:
+                state["pi_avg_n_averaged"] = self.pi_avg.n_averaged
+            if self.config.checkpoint_replay:
+                state["replay"] = {
+                    "steps": self.buffer.steps,
+                    "num_envs": self.buffer.num_envs,
+                    "ptr": self.buffer.ptr,
+                    "size": self.buffer.size,
+                    "data": {k: v[: self.buffer.size].cpu() for k, v in self.buffer.data.items()},
+                }
         if optimizers:
             state["optimizers"] = {
                 "world_model": self.opt_wm.state_dict(),
@@ -1573,6 +1644,39 @@ class SuperMimicLearner:
             )
         if "optimizers" not in state:
             raise ValueError("resuming needs a checkpoint saved with its optimizer state")
+        config = state["config"]
+        policy_type = "joint" if isinstance(self.config, JointAttentionConfig) else "mlp"
+        if config.get("policy_type", "mlp") != policy_type:
+            raise ValueError("Cannot resume with a different algo.policy_type")
+        if "rng_state" in state:
+            for name, expected in asdict(self.config).items():
+                if name in {
+                    "checkpoint_replay",
+                    "compile",
+                    "critic_update",
+                    "wm_graph",
+                    "policy_graph",
+                    "optimizer_graph",
+                    "collect_graph",
+                    "stats_on_device",
+                    "inductor_cpp_wrapper",
+                }:
+                    continue
+                if name in config and config[name] != expected:
+                    raise ValueError(f"Cannot resume with a different algo.{name}")
+        replay = state.get("replay")
+        if replay is not None:
+            if (replay["steps"], replay["num_envs"]) != (self.buffer.steps, self.buffer.num_envs):
+                raise ValueError("Cannot resume with a different replay buffer shape")
+            size, ptr = replay["size"], replay["ptr"]
+            if not 0 <= size <= self.buffer.steps or not 0 <= ptr < self.buffer.steps:
+                raise ValueError("Invalid replay buffer position in checkpoint")
+            data = replay["data"]
+            if data.keys() != self.buffer.data.keys() or any(
+                data[key].shape != target[:size].shape or data[key].dtype != target.dtype
+                for key, target in self.buffer.data.items()
+            ):
+                raise ValueError("Cannot resume with a different replay layout")
         models = state["models"]
         self.wm.load_state_dict(models["world_model"])
         self.actor_module.load_state_dict(
@@ -1607,6 +1711,14 @@ class SuperMimicLearner:
         self.iteration = int(state["iteration"])
         self.wall_time = float(state["wall_time"])
         self.sim_steps = int(state["sim_steps"])
+        if replay is not None:
+            for key, value in replay["data"].items():
+                self.buffer.data[key][: replay["size"]].copy_(value)
+            self.buffer.size, self.buffer.ptr = replay["size"], replay["ptr"]
+        if self.pi_avg is not None and "pi_avg_n_averaged" in state:
+            self.pi_avg.n_averaged.copy_(state["pi_avg_n_averaged"])
+        if "rng_state" in state:
+            _restore_rng_state(state["rng_state"])
 
     def save(self, path: str | Path | None = None, *, optimizers: bool = True) -> Path:
         """Write the state to ``path`` (default ``checkpoint_dir/last.pt``) atomically."""
@@ -1619,7 +1731,8 @@ class SuperMimicLearner:
 
     def load(self, path: str | Path) -> None:
         """Restore a full training state from a checkpoint written by :meth:`save`."""
-        self.load_state_dict(torch.load(path, map_location=self.device, weights_only=True))
+        device = "cpu" if isinstance(self.config, JointAttentionConfig) else self.device
+        self.load_state_dict(torch.load(path, map_location=device, weights_only=True))
 
     @staticmethod
     def _mean(values: Sequence[torch.Tensor | float]) -> float:

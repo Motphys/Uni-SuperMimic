@@ -7,12 +7,21 @@ optimizer. This namespace re-exports both.
 
 from __future__ import annotations
 
-from unisupermimic.models.networks import Critic, Policy, RunningNorm, WorldModel, mlp, run_mlp
+from unisupermimic.models.networks import (
+    Critic,
+    JointTokenPolicy,
+    Policy,
+    RunningNorm,
+    WorldModel,
+    mlp,
+    run_mlp,
+)
 from unisupermimic.models.optim import MuonAdam
 
 __all__ = [
     "Critic",
     "MuonAdam",
+    "JointTokenPolicy",
     "Policy",
     "RunningNorm",
     "WorldModel",

@@ -23,6 +23,10 @@ def _cfg() -> DictConfig:
         {
             "algo": {
                 "policy_hidden": [2048, 1024, 512, 256],
+                "policy_type": "mlp",
+                "joint_dim": 192,
+                "joint_heads": 4,
+                "joint_ff_dim": 512,
                 "amp": "bf16",
             },
             "env": {
@@ -213,3 +217,16 @@ def test_restore_contract_applies_the_task_settings_of_a_run() -> None:
     assert cfg.env.commands.motion.history_length == 6
     assert cfg.env.commands.motion.wm_structured is True
     assert cfg.algo.policy_hidden == [512, 256]
+
+
+def test_joint_policy_mismatch_fails_closed(tmp_path: Path) -> None:
+    source = _cfg()
+    OmegaConf.update(source, "algo.policy_type", "joint")
+    target = _cfg()
+    (tmp_path / "run_config.json").write_text(
+        json.dumps({"contract_snapshot": extract_contract_snapshot(source)}),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(CrossBackendIncompatibleError, match="algo.policy_type"):
+        resolve_sim2sim_config(tmp_path, target, strict=True)
