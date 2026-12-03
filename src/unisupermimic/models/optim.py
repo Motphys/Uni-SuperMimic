@@ -75,11 +75,18 @@ class MuonAdam:
         betas: tuple[float, float] = (0.9, 0.95),
         fused: bool = True,
         capturable: bool = False,
+        muon_parameters: Sequence[nn.Parameter] | None = None,
     ) -> None:
         """Split ``model``'s parameters: Muon for the hidden Linear weights, Adam for the rest."""
-        hidden = {
-            id(layer.weight) for module in muon_modules for layer in _linear_layers(module)[1:-1]
-        }
+        hidden = (
+            {id(parameter) for parameter in muon_parameters}
+            if muon_parameters is not None
+            else {
+                id(layer.weight)
+                for module in muon_modules
+                for layer in _linear_layers(module)[1:-1]
+            }
+        )
         self.muon_parameters = [
             parameter for parameter in model.parameters() if id(parameter) in hidden
         ]

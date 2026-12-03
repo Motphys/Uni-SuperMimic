@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from typing import Any
+from typing import Any, cast
 
 import torch
 import torch.nn as nn
+import torch.nn.functional as F
 
 from unisupermimic.contracts.codec import StateCodec
 
@@ -219,6 +220,168 @@ class Policy(nn.Module):
         self.goal_norm.update(goal)
 
 
+def _position_encoding(length: int, dim: int, start: int) -> torch.Tensor:
+    """Build fixed sine and cosine features for each token position."""
+    positions = torch.arange(start, start + length, dtype=torch.float32).unsqueeze(-1)
+    frequencies = 10000 ** (-torch.arange(0, dim, 2, dtype=torch.float32) / dim)
+    phase = positions * frequencies
+    return torch.stack((phase.sin(), phase.cos()), dim=-1).flatten(-2).unsqueeze(0)
+
+
+class _SwiGLU(nn.Module):
+    """Pre-normalized gated feed-forward residual for one stream."""
+
+    def __init__(self, dim: int, hidden_dim: int):
+        """Build the gate, value and output projections."""
+        super().__init__()
+        self.norm = nn.LayerNorm(dim)
+        self.gate = nn.Linear(dim, hidden_dim)
+        self.value = nn.Linear(dim, hidden_dim)
+        self.down = nn.Linear(hidden_dim, dim)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        """Refine each token with a gated residual."""
+        normalized = self.norm(x)
+        return x + self.down(F.silu(self.gate(normalized)) * self.value(normalized))
+
+
+class _JointAttention(nn.Module):
+    """Self-attention over both streams with stream-specific projections."""
+
+    def __init__(self, dim: int, heads: int):
+        """Build query, key, value and output projections for each stream."""
+        super().__init__()
+        self.heads = heads
+        self.head_dim = dim // heads
+        self.ref_norm = nn.LayerNorm(dim)
+        self.hist_norm = nn.LayerNorm(dim)
+        self.ref_q = nn.Linear(dim, dim, bias=False)
+        self.ref_k = nn.Linear(dim, dim, bias=False)
+        self.ref_v = nn.Linear(dim, dim, bias=False)
+        self.ref_out = nn.Linear(dim, dim, bias=False)
+        self.hist_q = nn.Linear(dim, dim, bias=False)
+        self.hist_k = nn.Linear(dim, dim, bias=False)
+        self.hist_v = nn.Linear(dim, dim, bias=False)
+        self.hist_out = nn.Linear(dim, dim, bias=False)
+
+    def _split_heads(self, x: torch.Tensor) -> torch.Tensor:
+        """Split channels into attention heads."""
+        return x.reshape(x.shape[0], x.shape[1], self.heads, self.head_dim).transpose(1, 2)
+
+    def forward(
+        self,
+        reference: torch.Tensor,
+        history: torch.Tensor,
+        reference_position: torch.Tensor,
+        history_position: torch.Tensor,
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """Attend jointly and return the two stream residuals."""
+        ref = self.ref_norm(reference)
+        hist = self.hist_norm(history)
+        query = torch.cat(
+            (self.ref_q(ref + reference_position), self.hist_q(hist + history_position)), 1
+        )
+        key = torch.cat(
+            (self.ref_k(ref + reference_position), self.hist_k(hist + history_position)), 1
+        )
+        value = torch.cat((self.ref_v(ref), self.hist_v(hist)), 1)
+        token_count = query.shape[1]
+        query, key, value = (self._split_heads(item) for item in (query, key, value))
+        weights = (query @ key.transpose(-2, -1)) * (self.head_dim**-0.5)
+        attended = weights.softmax(dim=-1) @ value
+        attended = attended.transpose(1, 2).reshape(query.shape[0], token_count, -1)
+        ref_out, hist_out = attended.split((reference.shape[1], history.shape[1]), dim=1)
+        return reference + self.ref_out(ref_out), history + self.hist_out(hist_out)
+
+
+class JointTokenPolicy(nn.Module):
+    """Joint attention over future-reference and observation-history tokens."""
+
+    def __init__(
+        self,
+        obs_dim: int,
+        goal_dim: int,
+        *,
+        goal_frames: int = 10,
+        hist: int = 10,
+        num_joints: int = 29,
+        dim: int = 192,
+        heads: int = 4,
+        ff_dim: int = 512,
+        amp_dtype: torch.dtype | None = None,
+        no_sync: bool = False,
+    ):
+        """Build the two streams, joint attention block and action head."""
+        super().__init__()
+        self.amp_dtype = amp_dtype
+        if goal_frames <= 0 or goal_dim <= 0 or goal_dim % goal_frames != 0:
+            raise ValueError("JointTokenPolicy goal_dim must be divisible by goal_frames")
+        if heads <= 0 or dim <= 0 or dim % heads != 0:
+            raise ValueError("JointTokenPolicy dim must be divisible by heads")
+        if dim % 2:
+            raise ValueError("JointTokenPolicy needs an even dim for paired position features")
+        self.goal_frames = goal_frames
+        self.hist = hist
+        self.goal_frame_dim = goal_dim // goal_frames
+        self.obs_norm = RunningNorm(obs_dim, no_sync=no_sync)
+        self.goal_norm = RunningNorm(goal_dim, no_sync=no_sync)
+        self.ref_stem = nn.Linear(self.goal_frame_dim, dim)
+        self.hist_stem = nn.Linear(obs_dim, dim)
+        self.attention = _JointAttention(dim, heads)
+        self.ref_ff = _SwiGLU(dim, ff_dim)
+        self.hist_ff = _SwiGLU(dim, ff_dim)
+        self.readout = nn.Linear((goal_frames + hist) * dim, dim)
+        self.action = nn.Linear(dim, num_joints)
+        self.register_buffer(
+            "ref_position", _position_encoding(goal_frames, dim, 1), persistent=False
+        )
+        self.register_buffer(
+            "hist_position", _position_encoding(hist, dim, 1 - hist), persistent=False
+        )
+        with torch.no_grad():
+            self.action.weight.mul_(0.01)
+            self.action.bias.zero_()
+
+    def muon_parameters(self) -> list[nn.Parameter]:
+        """The attention, feed-forward and readout weights optimized with Muon."""
+        modules = (self.attention, self.ref_ff, self.hist_ff)
+        weights = [
+            cast(nn.Parameter, layer.weight)
+            for module in modules
+            for layer in module.modules()
+            if isinstance(layer, nn.Linear)
+        ]
+        return [*weights, cast(nn.Parameter, self.readout.weight)]
+
+    def _forward(self, obs_hist: torch.Tensor, goal: torch.Tensor) -> torch.Tensor:
+        """Encode both streams and read out the action from all tokens."""
+        reference = self.ref_stem(
+            self.goal_norm(goal).reshape(-1, self.goal_frames, self.goal_frame_dim)
+        )
+        history = self.hist_stem(self.obs_norm(obs_hist))
+        reference, history = self.attention(
+            reference, history, self.ref_position, self.hist_position
+        )
+        reference = self.ref_ff(reference)
+        history = self.hist_ff(history)
+        features = torch.cat((history.flatten(1), reference.flatten(1)), dim=-1)
+        return self.action(F.silu(self.readout(features)))
+
+    def forward(self, obs_hist: torch.Tensor, goal: torch.Tensor | None) -> torch.Tensor:
+        """Predict actions from the two token streams."""
+        assert goal is not None
+        if self.amp_dtype is None or obs_hist.device.type not in ("cuda", "mps"):
+            return self._forward(obs_hist, goal)
+        with torch.autocast(obs_hist.device.type, dtype=self.amp_dtype):
+            return self._forward(obs_hist, goal).float()
+
+    def update_normalizers(self, obs: torch.Tensor, goal: torch.Tensor | None) -> None:
+        """Fold real observations and reference goals into the input statistics."""
+        assert goal is not None
+        self.obs_norm.update(obs)
+        self.goal_norm.update(goal)
+
+
 class Critic(nn.Module):
     """A normalized MLP value function over the task's critic features."""
 
@@ -245,4 +408,4 @@ class Critic(nn.Module):
         self.norm.update(x)
 
 
-__all__ = ["Critic", "Policy", "RunningNorm", "WorldModel", "mlp", "run_mlp"]
+__all__ = ["Critic", "JointTokenPolicy", "Policy", "RunningNorm", "WorldModel", "mlp", "run_mlp"]

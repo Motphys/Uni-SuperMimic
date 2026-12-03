@@ -141,7 +141,8 @@ def restore_contract(target_cfg: DictConfig, snapshot: Mapping[str, Any]) -> Dic
             value, _select(target_cfg, path)
         ):
             continue
-        OmegaConf.update(target_cfg, path, value, merge=False)
+        # An optional actor recipe can declare shape fields absent from the base config.
+        OmegaConf.update(target_cfg, path, value, merge=False, force_add=True)
     return target_cfg
 
 

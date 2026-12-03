@@ -22,18 +22,42 @@ from unisupermimic_g1.scripts.train_supermimic import (
     main,
     resolve_supermimic_checkpoint,
 )
-from unisupermimic_g1.sim2sim import extract_contract_snapshot
+from unisupermimic_g1.sim2sim import extract_contract_snapshot, restore_contract
 from unisupermimic_g1.tasks.g1_super_mimic.env import SUPPORTED_BACKENDS
 
 
-def _compose(backend: str = "mjwarp") -> Any:
+def _compose(backend: str = "mjwarp", *, recipe: str = "config") -> Any:
     root = Path(__file__).resolve().parents[4]
     conf_dir = (
         root / "tasks" / "g1_super_mimic" / "src" / "unisupermimic_g1" / "conf" / "supermimic"
     )
     GlobalHydra.instance().clear()
     with initialize_config_dir(config_dir=str(conf_dir), version_base="1.3"):
-        return compose("config", overrides=[f"task=g1_super_mimic/{backend}"])
+        return compose(recipe, overrides=[f"task=g1_super_mimic/{backend}"])
+
+
+def test_joint_boneseed_training_recipe() -> None:
+    cfg = _compose(recipe="joint_attention")
+    algo = build_learner_config(cfg)
+    run = build_run_config(cfg)
+    assert (algo.policy_type, algo.joint_dim, algo.joint_heads, algo.joint_ff_dim) == (
+        "joint",
+        192,
+        4,
+        384,
+    )
+    assert (algo.lr, algo.pi_ema, algo.pi_opt, algo.wm_opt) == (0.00105, 0.995, "muon", "muon")
+    assert (run.iterations, run.checkpoint_every, algo.checkpoint_replay) == (8000, 2000, False)
+    assert (cfg.algo.seed, cfg.env.seed, cfg.algo.num_envs) == (0, 0, 4096)
+    assert cfg.env.commands.motion.motion_files == ["data/library/bones_seed_compact.pt"]
+
+
+def test_eval_restores_joint_attention_contract_into_default_config() -> None:
+    default = _compose()
+    assert build_learner_config(default).policy_type == "mlp"
+    snapshot = extract_contract_snapshot(_compose(recipe="joint_attention"))
+    restore_contract(default, snapshot)
+    assert extract_contract_snapshot(default) == snapshot
 
 
 @pytest.mark.parametrize("backend", SUPPORTED_BACKENDS)
@@ -86,6 +110,12 @@ def test_learner_config_uses_algorithm_dataclass_fields() -> None:
     assert cfg.env.commands.motion.history_length == 10
     assert learner_cfg.wm_window == 8
     assert learner_cfg.horizon == 32
+    assert learner_cfg.policy_type == "mlp"
+    assert (learner_cfg.joint_dim, learner_cfg.joint_heads, learner_cfg.joint_ff_dim) == (
+        192,
+        4,
+        512,
+    )
     assert learner_cfg.policy_hidden == (32, 16)
     assert not hasattr(learner_cfg, "num_envs")
 

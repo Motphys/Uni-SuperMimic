@@ -86,6 +86,7 @@ def sample_start_frames(
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """Sample one-second bins and uniformly sample a frame inside each bin.
 
+    Frames are capped at each clip's penultimate frame, including for terminal-only bins.
     ``cdf_sampling`` draws the categorical bin choice through inverse-CDF
     ``searchsorted`` instead of ``rng.choice``: the choice wrapper validates
     its probability table with host reads, which the fixed-shape reset
@@ -101,6 +102,7 @@ def sample_start_frames(
     start = motion.bin_start[bins]
     end = torch.minimum(start + BIN_FRAMES, motion.clip_end[motion.bin_clip[bins]])
     frames = start + (rng.random((num_samples,)) * (end - start).float()).long()
+    frames = torch.minimum(frames, motion.clip_end[motion.bin_clip[bins]] - 1)
     return frames, bins
 
 

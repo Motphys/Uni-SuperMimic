@@ -1,0 +1,32 @@
+# Reproduce the G1 BONES-SEED Joint actor run on a single GPU.
+defaults:
+  - config
+  - override task: g1_super_mimic/mjwarp
+  - _self_
+
+algo:
+  policy_type: joint
+  joint_dim: 192
+  joint_heads: 4
+  joint_ff_dim: 384
+  lr: 0.00105
+  pi_ema: 0.995
+  pi_opt: muon
+  wm_opt: muon
+  seed: 0
+  iterations: 8000
+  num_envs: 4096
+  amp: bf16
+  compile: true
+  no_sync: true
+  ckpt_every: 2000
+  checkpoint_replay: false
+
+env:
+  seed: 0
+  commands:
+    motion:
+      goal_frames: 10
+      history_length: 10
+      wm_structured: true
+      motion_files: [data/library/bones_seed_compact.pt]

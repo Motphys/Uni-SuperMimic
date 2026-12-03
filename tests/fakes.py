@@ -87,6 +87,7 @@ class FakeMdp(MdpBase):
     context_dim = 2
     obs_dim = 6
     goal_frame_dim = GOAL_FRAME_DIM
+    goal_frames = GOAL_FRAMES
     goal_dim = GOAL_FRAME_DIM * GOAL_FRAMES
     max_step_reward = 0.1
     history_length = HISTORY

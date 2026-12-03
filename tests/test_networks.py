@@ -6,10 +6,12 @@ import warnings
 
 import pytest
 import torch
+import torch.nn.functional as F
 
-from unisupermimic import Critic, Policy, RunningNorm, WorldModel, mlp, run_mlp
+from unisupermimic import Critic, JointTokenPolicy, Policy, RunningNorm, WorldModel, mlp, run_mlp
 from unisupermimic.contracts.codec import FloatingBaseCodec, FloatingBaseState
 from unisupermimic.contracts.geometry import matmul, matvec
+from unisupermimic.models import networks
 
 
 def test_fused_small_matrix_operations_match_torch() -> None:
@@ -201,3 +203,100 @@ def test_run_mlp_autocasts_on_mps() -> None:
     assert out.dtype == torch.float32
     assert out.device.type == "mps"
     torch.testing.assert_close(out.cpu(), net.cpu()(x.cpu()), rtol=2e-2, atol=2e-3)
+
+
+def test_joint_policy_forward_backward_and_optimizer_split() -> None:
+    policy = JointTokenPolicy(
+        obs_dim=5,
+        goal_dim=14,
+        goal_frames=2,
+        hist=4,
+        num_joints=3,
+        dim=8,
+        heads=2,
+        ff_dim=16,
+    )
+    obs_hist = torch.randn(4, 4, 5)
+    goal = torch.randn(4, 14)
+
+    action = policy(obs_hist, goal)
+    action.square().mean().backward()
+
+    assert action.shape == (4, 3)
+    assert action.dtype == torch.float32
+    assert torch.count_nonzero(policy.action.bias) == 0
+    muon_parameters = policy.muon_parameters()
+    assert len(muon_parameters) == 15
+    assert all(parameter.grad is not None for parameter in muon_parameters)
+    muon_ids = {id(parameter) for parameter in muon_parameters}
+    assert id(policy.ref_stem.weight) not in muon_ids
+    assert id(policy.hist_stem.weight) not in muon_ids
+    assert id(policy.action.weight) not in muon_ids
+
+
+def test_joint_attention_matches_sdpa_forward_and_backward() -> None:
+    torch.manual_seed(5)
+    attention = networks._JointAttention(dim=8, heads=2)
+    reference = torch.randn(2, 3, 8)
+    history = torch.randn(2, 4, 8)
+    reference_position = torch.randn(1, 3, 8)
+    history_position = torch.randn(1, 4, 8)
+
+    actual = attention(reference, history, reference_position, history_position)
+
+    ref = attention.ref_norm(reference)
+    hist = attention.hist_norm(history)
+    query = torch.cat(
+        (attention.ref_q(ref + reference_position), attention.hist_q(hist + history_position)),
+        1,
+    )
+    key = torch.cat(
+        (attention.ref_k(ref + reference_position), attention.hist_k(hist + history_position)),
+        1,
+    )
+    value = torch.cat((attention.ref_v(ref), attention.hist_v(hist)), 1)
+    expected_attended = F.scaled_dot_product_attention(
+        attention._split_heads(query),
+        attention._split_heads(key),
+        attention._split_heads(value),
+        dropout_p=0.0,
+    )
+    expected_attended = expected_attended.transpose(1, 2).reshape(
+        query.shape[0], query.shape[1], -1
+    )
+    ref_out, hist_out = expected_attended.split((reference.shape[1], history.shape[1]), dim=1)
+    expected = (reference + attention.ref_out(ref_out), history + attention.hist_out(hist_out))
+
+    for actual_value, expected_value in zip(actual, expected, strict=True):
+        torch.testing.assert_close(actual_value, expected_value, rtol=1e-5, atol=1e-6)
+
+    actual_loss = torch.stack([value.square().mean() for value in actual]).sum()
+    expected_loss = torch.stack([value.square().mean() for value in expected]).sum()
+    actual_loss.backward()
+    actual_grads = {
+        name: parameter.grad.detach().clone()
+        for name, parameter in attention.named_parameters()
+        if parameter.grad is not None
+    }
+    attention.zero_grad(set_to_none=True)
+    expected_loss.backward()
+    for name, parameter in attention.named_parameters():
+        assert parameter.grad is not None
+        torch.testing.assert_close(parameter.grad, actual_grads[name], rtol=1e-5, atol=1e-6)
+
+
+def test_joint_policy_default_architecture_contract() -> None:
+    policy = JointTokenPolicy(obs_dim=93, goal_dim=730)
+
+    assert sum(parameter.numel() for parameter in policy.parameters()) == 1_664_029
+    assert sum(parameter.numel() for parameter in policy.muon_parameters()) == 1_622_016
+    assert policy.ref_position.shape == (1, 10, 192)
+    assert policy.hist_position.shape == (1, 10, 192)
+    assert not any("position" in name for name in policy.state_dict())
+
+
+def test_joint_policy_rejects_incompatible_shapes() -> None:
+    with pytest.raises(ValueError, match="divisible by goal_frames"):
+        JointTokenPolicy(obs_dim=5, goal_dim=15, goal_frames=2)
+    with pytest.raises(ValueError, match="divisible by heads"):
+        JointTokenPolicy(obs_dim=5, goal_dim=14, goal_frames=2, dim=8, heads=3)

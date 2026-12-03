@@ -236,6 +236,8 @@ CUDA_VISIBLE_DEVICES=0 uv run unisupermimic-train \
 
 带引号的 Hydra 列表里是一个运动库文件，不代表只有一段动作；实际 clip 信息从库中读取。通过 `unisupermimic-train` 续训或评估 BONES-SEED run 时，也要保留这个数据集覆盖参数。
 
+使用 `uv run unisupermimic-train --config-name joint_attention` 可在 BONES-SEED 上训练 speedrun 风格的 Joint Attention 策略。
+
 ### 后端与其他选项
 
 后端选择与数据集选择相互独立。以下示例使用默认 LAFAN1；如需 BONES-SEED，在命令中加上面的运动文件覆盖参数即可：

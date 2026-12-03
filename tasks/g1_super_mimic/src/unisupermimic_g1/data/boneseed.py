@@ -429,10 +429,10 @@ def _foot_geoms(model) -> list[int]:
         and (model.geom_contype[geom] != 0 or model.geom_conaffinity[geom] != 0)
     ]
     supported = {
-        mujoco.mjtGeom.mjGEOM_SPHERE,  # pyright: ignore[reportAttributeAccessIssue]
-        mujoco.mjtGeom.mjGEOM_CAPSULE,  # pyright: ignore[reportAttributeAccessIssue]
+        int(mujoco.mjtGeom.mjGEOM_SPHERE),  # pyright: ignore[reportAttributeAccessIssue]
+        int(mujoco.mjtGeom.mjGEOM_CAPSULE),  # pyright: ignore[reportAttributeAccessIssue]
     }
-    if not geoms or any(model.geom_type[geom] not in supported for geom in geoms):
+    if not geoms or any(int(model.geom_type[geom]) not in supported for geom in geoms):
         raise ValueError("Foot collision geometry must contain spheres or capsules")
     return geoms
 
