@@ -1,4 +1,4 @@
-"""Two downstream task shapes the contract admits, trained end to end.
+"""Three downstream task shapes the contract admits, trained end to end.
 
 ``ArmObjectEnv`` is the shape of a manipulation task: a fixed-base arm holding a
 free body (a composite codec built from ``FloatingBaseCodec(0)``, with the state
@@ -7,8 +7,11 @@ environment that publishes no episode clock, extra keys of its own (tensors or
 not) and its episode statistics on the steps that end an episode only.
 ``RetargetEnv`` is the shape of a retargeting task: one tensor state with its
 own codec, no context anywhere, one observation frame, the goal-less default
-policy, and auxiliary tensors that move with the imagined step. Both train
-eagerly on the CPU and, where CUDA graphs exist, replay them bit for bit.
+policy, and auxiliary tensors that move with the imagined step.
+``HistoryRetargetEnv`` adds an auxiliary tensor with axes of its own, an
+observation history of ``(3, DIM)`` per environment that rolls forward with the
+imagined landing state. All train eagerly on the CPU and, where CUDA graphs
+exist, replay them bit for bit.
 """
 
 from __future__ import annotations
@@ -465,6 +468,87 @@ class RetargetEnv:
         return self.state
 
 
+# --- The retargeting shape with an auxiliary tensor of its own shape --------------------------
+
+
+class HistoryRetargetMdp(RetargetMdp):
+    """``RetargetMdp`` whose auxiliary tensors also carry an observation history.
+
+    A tracking task whose actor reads a history of past states publishes it as an
+    auxiliary tensor (a downstream hand/object task sends three-frame object, robot
+    and target histories this way). ``history`` is ``(3, DIM)`` per environment and
+    rolls forward with the imagined landing state; its newest frame is always the
+    row's own state, which is how the tests check the row alignment.
+    """
+
+    FRAMES = 3
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.critic_aux_shapes: list[tuple[int, ...]] = []
+        self.critic_aux_aligned: list[torch.Tensor] = []
+
+    @property
+    def aux_schema(self) -> dict[str, TensorSpec]:
+        """The scalar phase and the ``(3, DIM)`` history."""
+        return {**super().aux_schema, "history": TensorSpec((self.FRAMES, DIM), torch.float32)}
+
+    def advance_aux(self, aux, *, next_state=None, action=None) -> dict:
+        """The phase as above; the history drops its oldest frame and takes the landing state."""
+        moved = super().advance_aux(aux, next_state=next_state, action=action)
+        newest = aux["history"][:, -1:] if next_state is None else next_state[:, None, :]
+        moved["history"] = torch.cat((aux["history"][:, 1:], newest), 1)
+        return moved
+
+    def critic_features(self, state, aux, normalized_context) -> torch.Tensor:
+        """The state, the phase and the flattened history: one row per state, shapes intact."""
+        del normalized_context
+        history = aux["history"]
+        assert history.shape == (*state.shape[:-1], self.FRAMES, DIM), (history.shape, state.shape)
+        self.critic_aux_shapes.append(tuple(history.shape))
+        # A device flag, not an ``assert``: the head also runs inside the captured policy
+        # graph, where a tensor may not be read on the host.
+        self.critic_aux_aligned.append((history[..., -1, :] == state).all())
+        return torch.cat((state, aux["phase"][..., None], history.flatten(-2)), -1)
+
+
+class HistoryRetargetEnv(RetargetEnv):
+    """``RetargetEnv`` publishing the observation history beside the phase."""
+
+    def __init__(self, num_envs: int = 8, device: str | torch.device = "cpu") -> None:
+        super().__init__(num_envs, device)
+        self.mdp = HistoryRetargetMdp()
+
+    def _repeated(self, features) -> torch.Tensor:
+        """A fresh episode's history: the state in every frame."""
+        return features[:, None, :].expand(-1, self.mdp.FRAMES, -1).clone()
+
+    def _record(self, features, phase, history=None) -> dict:
+        """The retarget record plus the history, which a fresh episode fills with its state."""
+        if history is None:
+            history = self._repeated(features)
+        return {**super()._record(features, phase), "history": history}
+
+    def enable_supermimic_exams(self, num_rows: int) -> None:
+        """The exam rows restart on their rest state, history included."""
+        super().enable_supermimic_exams(num_rows)
+        self.state.info[STATE_KEY]["history"][-num_rows:] = self._repeated(self.rest[-num_rows:])
+
+    def step(self, actions: torch.Tensor) -> FakeState:
+        """The retarget step, with the history of the step's start on its transition."""
+        assert self.state is not None
+        history = self.state.info[STATE_KEY]["history"]
+        state = super().step(actions)
+        transition = state.info[TRANSITION_KEY]
+        rolled = torch.cat((history[:, 1:], transition["s1"][:, None]), 1)
+        fresh = self.rest[:, None, :].expand(-1, self.mdp.FRAMES, -1)
+        transition["history"] = history.clone()
+        state.info[STATE_KEY]["history"] = torch.where(
+            transition["done"][:, None, None], fresh, rolled
+        )
+        return state
+
+
 # --- Shared helpers ---------------------------------------------------------------------------
 
 
@@ -637,11 +721,52 @@ def test_retarget_trains_on_a_tensor_state_with_a_step_aware_aux(tmp_path) -> No
     assert runner.act(record).shape == (8, ACTION_DIM)
 
 
+def test_retarget_trains_with_an_auxiliary_tensor_of_its_own_shape(tmp_path) -> None:
+    frames = HistoryRetargetMdp.FRAMES
+    env = HistoryRetargetEnv()
+    mdp = env.supermimic_mdp
+    spec = {"shape": [frames, DIM], "dtype": "torch.float32"}
+    assert replay_schema(mdp)["history"] == TensorSpec((frames, DIM), torch.float32)
+    assert task_spec(mdp)["aux"]["history"] == spec
+
+    # The critic was sized on the state record's history: one per environment.
+    learner = SuperMimicLearner(env, make_exam_config(pi_batch=7), tmp_path, seed=SEED)
+    assert mdp.critic_aux_shapes == [(env.num_envs, frames, DIM)]
+    assert learner.critic.norm.mean.numel() == DIM + 1 + frames * DIM
+    learner.collect(2)
+    assert learner.buffer.data["history"].shape == (
+        learner.buffer.steps,
+        env.num_envs,
+        frames,
+        DIM,
+    )
+    # The exam rows restart on their rest state, history included.
+    record = env.state.info[STATE_KEY]
+    rest = env.rest[-4:, None, :].expand(-1, frames, -1)
+    assert record["history"][-4:].ne(rest).any()
+    env.enable_supermimic_exams(4)
+    assert torch.equal(env.state.info[STATE_KEY]["history"][-4:], rest)
+    mdp.critic_aux_shapes.clear()
+
+    assert learner.train(run=make_run(iterations=2, log_every=1, checkpoint_every=1))["completed"]
+    # Every critic input of the rollouts carried one history per imagined state (the
+    # ``horizon + 1`` states of each start), each aligned with its state; a flattened
+    # batch would have handed the head one vector over all of them.
+    rows = (learner.config.horizon + 1) * learner.config.pi_batch
+    assert (rows, frames, DIM) in mdp.critic_aux_shapes
+    assert all(shape[1:] == (frames, DIM) for shape in mdp.critic_aux_shapes)
+    assert all(aligned.item() for aligned in mdp.critic_aux_aligned)
+
+
 @needs_cuda
 @pytest.mark.parametrize(
     ("make_env", "exams", "pi_opt"),
-    [(ArmObjectEnv, False, "adam"), (RetargetEnv, True, "muon")],
-    ids=["arm_object", "retarget"],
+    [
+        (ArmObjectEnv, False, "adam"),
+        (RetargetEnv, True, "muon"),
+        (HistoryRetargetEnv, True, "muon"),
+    ],
+    ids=["arm_object", "retarget", "retarget_history_aux"],
 )
 def test_downstream_shapes_replay_the_cuda_graphs_bitwise(
     tmp_path, make_env, exams, pi_opt

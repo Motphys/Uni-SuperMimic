@@ -68,7 +68,12 @@ class SuperMimicMdp(Protocol):
 
     @property
     def aux_schema(self) -> Mapping[str, TensorSpec]:
-        """Per-step task tensors (e.g. a motion frame index) stored in replay and passed to the heads."""
+        """Per-step task tensors (e.g. a motion frame index) stored in replay and passed to the heads.
+
+        A head receives each of them batched like ``state``: one entry per state,
+        keeping the shape of its ``TensorSpec``, whether the batch is a replay
+        sample, the environment's worlds or the critic's imagined rollout.
+        """
         ...
 
     aux_advance_reads_step: bool
