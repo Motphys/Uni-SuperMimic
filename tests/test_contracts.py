@@ -38,12 +38,13 @@ class BareMdp(MdpBase):
 
 def test_frame_task_schemas_carry_previous_action_and_aux() -> None:
     mdp = FakeMdp()
+    # The episode clock is not a task field: the learner keeps it (or reads the
+    # environment's), and the replay buffer always stores it.
     assert state_record_schema(mdp) == {
         "s": TensorSpec((17,), torch.float32),
         "xi": TensorSpec((2,), torch.float32),
         "a_prev": TensorSpec((2,), torch.float32),
         "f": TensorSpec((), torch.int64),
-        "ep_step": TensorSpec((), torch.int64),
     }
     assert transition_record_schema(mdp) == {
         "s": TensorSpec((17,), torch.float32),
@@ -53,7 +54,6 @@ def test_frame_task_schemas_carry_previous_action_and_aux() -> None:
         "xi": TensorSpec((2,), torch.float32),
         "r": TensorSpec((), torch.float32),
         "f": TensorSpec((), torch.int64),
-        "ep_step": TensorSpec((), torch.int64),
         "done": TensorSpec((), torch.bool),
     }
     replay = replay_schema(mdp)
@@ -65,8 +65,8 @@ def test_frame_task_schemas_carry_previous_action_and_aux() -> None:
 
 def test_bare_task_schemas_drop_previous_action_and_aux() -> None:
     mdp = BareMdp()
-    assert list(state_record_schema(mdp)) == ["s", "xi", "ep_step"]
-    assert list(transition_record_schema(mdp)) == ["s", "s1", "a", "xi", "r", "ep_step", "done"]
+    assert list(state_record_schema(mdp)) == ["s", "xi"]
+    assert list(transition_record_schema(mdp)) == ["s", "s1", "a", "xi", "r", "done"]
     assert state_record_schema(mdp)["s"] == TensorSpec((4,), torch.float32)
     assert transition_record_schema(mdp)["a"] == TensorSpec((2,), torch.float32)
 
@@ -94,11 +94,7 @@ def test_validate_record_accepts_the_published_layout_and_integer_widths() -> No
 @pytest.mark.parametrize(
     ("mutate", "message"),
     [
-        (lambda record: record.pop("f"), r"missing \['f'\], unexpected \[\]"),
-        (
-            lambda record: record.update(extra=torch.zeros(3)),
-            r"missing \[\], unexpected \['extra'\]",
-        ),
+        (lambda record: record.pop("f"), r"missing \['f'\]$"),
         (lambda record: record.update(s=torch.zeros(3, 16)), r"record\['s'\] must have shape"),
         (lambda record: record.update(r=torch.zeros(3, 1)), r"record\['r'\] must have shape"),
         (lambda record: record.update(done=torch.zeros(3)), r"record\['done'\] must have dtype"),
@@ -126,6 +122,56 @@ def test_validate_record_fails_closed(mutate, message) -> None:
     mutate(record)
     with pytest.raises((ValueError, TypeError), match=message):
         validate_record(record, schema, "record")
+
+
+def test_validate_record_leaves_unknown_keys_alone_and_soft_checks_the_clock() -> None:
+    schema = transition_record_schema(FakeMdp())
+    record = {
+        "s": torch.zeros(3, 17),
+        "s1": torch.zeros(3, 17),
+        "a": torch.zeros(3, 2),
+        "a_prev": torch.zeros(3, 2),
+        "xi": torch.zeros(3, 2),
+        "r": torch.zeros(3),
+        "f": torch.zeros(3, dtype=torch.int64),
+        "done": torch.zeros(3, dtype=torch.bool),
+        # Whatever else the environment publishes is passed through unchecked.
+        "extra": torch.zeros(3, 7),
+        "nested": {"anything": "here"},
+        "ep_len": torch.zeros(3),
+    }
+    validate_record(record, schema, "record")
+    # An episode clock, when present, must be an integer scalar per environment.
+    record["ep_step"] = torch.zeros(3, dtype=torch.int32)
+    validate_record(record, schema, "record")
+    record["ep_step"] = torch.zeros(3)
+    with pytest.raises(ValueError, match=r"record\['ep_step'\] must have dtype"):
+        validate_record(record, schema, "record")
+    record["ep_step"] = torch.zeros(3, 1, dtype=torch.int64)
+    with pytest.raises(ValueError, match=r"record\['ep_step'\] must have shape"):
+        validate_record(record, schema, "record")
+
+
+def test_auxiliary_tensors_may_not_shadow_record_fields() -> None:
+    class Clashing(MdpBase):
+        context_dim = 0
+
+        def __init__(self, name: str) -> None:
+            self.codec = _Codec()
+            self.name = name
+
+        @property
+        def aux_schema(self):
+            return {self.name: TensorSpec((), torch.float32)}
+
+        def reward(self, state, aux, action, previous_action):
+            del state, aux, action, previous_action
+            return torch.zeros(1)
+
+    for name in ("r", "done", "s1", "xi", "ep_step", "term"):
+        with pytest.raises(ValueError, match="must not shadow record fields"):
+            aux_specs(Clashing(name))
+    assert list(aux_specs(Clashing("f"))) == ["f"]
 
 
 def test_get_supermimic_mdp_fails_closed() -> None:

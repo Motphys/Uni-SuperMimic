@@ -8,16 +8,20 @@ import torch
 
 from unisupermimic.contracts import TRANSITION_ONLY_FIELDS, TensorSpec
 
-WINDOW_FIELDS = ("s", "s1", "a", "xi", "done")
+WINDOW_FIELDS = ("s", "s1", "a", "done")
+"""Transition fields every task has; ``sample_windows`` adds ``xi`` when the task has a context."""
+
+REQUIRED_FIELDS = ("s", "s1", "a", "r", "ep_step", "done")
+"""Fields the replay buffer refuses a schema without."""
 
 
 class ReplayBuffer:
     """A ring of per-step transition fields with static shapes and dtypes.
 
     ``schema`` comes from :func:`unisupermimic.contracts.replay_schema`: the
-    fields ``s``, ``s1``, ``a``, ``xi``, ``r``, ``done`` and ``ep_step`` plus
-    the task's per-frame tensors (``a_prev`` and the auxiliary tensors), each
-    with its per-environment shape and dtype.
+    fields ``s``, ``s1``, ``a``, ``r``, ``done`` and ``ep_step``, the context
+    ``xi`` when the task has one, and the task's per-frame tensors (``a_prev``
+    and the auxiliary tensors), each with its per-environment shape and dtype.
     """
 
     def __init__(
@@ -36,9 +40,10 @@ class ReplayBuffer:
         self.num_envs = num_envs
         self.device = torch.device(device)
         self.fields = dict(schema)
-        missing = [name for name in WINDOW_FIELDS + ("r", "ep_step") if name not in self.fields]
+        missing = [name for name in REQUIRED_FIELDS if name not in self.fields]
         if missing:
             raise ValueError(f"ReplayBuffer schema is missing the fields {missing}")
+        self.window_fields = ("s", "s1", "a") + (("xi",) if "xi" in self.fields else ()) + ("done",)
         self.frame_fields = tuple(
             name for name in self.fields if name not in TRANSITION_ONLY_FIELDS
         )
@@ -70,7 +75,7 @@ class ReplayBuffer:
         ages = start.unsqueeze(-1) + torch.arange(window, device=self.device)
         rows = self._row(ages)
         envs = env.unsqueeze(-1).expand_as(rows)
-        out = {key: self.data[key][rows, envs] for key in WINDOW_FIELDS}
+        out = {key: self.data[key][rows, envs] for key in self.window_fields}
         done = out["done"].float()
         mask = torch.cumprod(
             torch.cat((torch.ones(batch, 1, device=self.device), 1 - done[:, :-1]), -1),
@@ -124,4 +129,4 @@ class ReplayBuffer:
         return start, frames
 
 
-__all__ = ["ReplayBuffer", "WINDOW_FIELDS"]
+__all__ = ["REQUIRED_FIELDS", "ReplayBuffer", "WINDOW_FIELDS"]

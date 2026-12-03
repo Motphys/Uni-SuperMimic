@@ -1,8 +1,9 @@
 """SuperMimic for UniLab: one differentiable world model, trained on any task that provides the contract.
 
 The library holds the learner (world model, imagination, critic, policy) and
-its support code. A task brings its state codec, its differentiable MDP heads
-and an environment that publishes transitions; see :mod:`unisupermimic.contracts`.
+its support code. A task brings a state codec, a reward and an environment that
+publishes transitions; every other head has a default (see
+:mod:`unisupermimic.contracts`).
 Tasks, assets and training entry points live in downstream packages.
 
 Importing ``unisupermimic`` is light: the names below resolve lazily, so

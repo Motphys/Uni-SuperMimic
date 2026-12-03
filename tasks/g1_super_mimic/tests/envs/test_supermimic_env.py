@@ -160,7 +160,11 @@ def _assert_runtime_context(
         torso = backend.get_body_id("torso_link")
         default_ipos = backend.get_body_ipos()[torso]
         actual_ipos = backend.get_body_ipos(env_ids=np.arange(env.num_envs))[:, torso]
-        np.testing.assert_allclose(actual_ipos, default_ipos + context[:, 30:33])
+        # The offset is added in float32 on the backends: allow that roundoff (numpy's
+        # default rtol of 1e-7 is one float32 ulp away from flaking on a 1e-4 offset).
+        np.testing.assert_allclose(
+            actual_ipos, default_ipos + context[:, 30:33], rtol=1e-6, atol=1e-9
+        )
 
 
 def _motion_metadata() -> Any:

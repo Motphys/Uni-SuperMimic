@@ -47,11 +47,12 @@ pip install unisupermimic              # the learner: torch and UniLab's env con
 pip install "unisupermimic[tensorboard]"  # plus the reference training sink
 ```
 
-A task owns everything that makes it a task and injects it into the learner:
+A task provides two things and overrides the rest only when it has them:
 
-- a **state codec**: how its state is flattened, featured, differenced and integrated (`FloatingBaseCodec` covers any floating-base robot; another layout brings its own);
-- its **MDP heads**: the differentiable observation, goal, reward, soft termination and critic features, evaluated on real and imagined states alike;
-- an **environment** that publishes the learner's records each step under two `info` keys; the actor (policy network) can be replaced as well.
+- a **state codec**: how its state is flattened, featured, differenced and integrated (`FloatingBaseCodec` covers any floating-base robot, and a free body with `num_joints=0`; another layout brings its own — one tensor, a tuple or a mapping);
+- a **reward**: the task reward, evaluated on real and imagined states alike;
+- the **MDP heads** beyond those two — observation, goal, soft termination, critic features, context, auxiliary tensors — each with a default in `MdpBase`;
+- an **environment** that publishes the learner's records each step under two `info` keys (`s`, `a`, `r`, `s1`, `done` and whatever else it likes); the actor (policy network) can be replaced as well.
 
 ```python
 from unisupermimic import FloatingBaseCodec, RunConfig, SuperMimicConfig, SuperMimicLearner, SuperMimicLogger

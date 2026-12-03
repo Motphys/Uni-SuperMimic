@@ -18,26 +18,21 @@ from unisupermimic.contracts.mdp import SuperMimicMdp
 
 @runtime_checkable
 class SuperMimicActor(Protocol):
-    """An actor maps the observation history and goal to actions and owns its input normalizers.
+    """An actor maps the observation history and goal to actions.
 
     An actor is an ``nn.Module`` whose hidden layers may opt into the Muon
     optimizer through a ``muon_modules`` attribute (a sequence of submodules
-    whose interior ``nn.Linear`` weights are taken); without one, the module
-    itself is searched. Its forward runs inside captured CUDA graphs during
-    collection and imagination: it must keep fixed shapes and must not
-    synchronize with the host.
+    whose interior ``nn.Linear`` weights are taken; without one, the module
+    itself is searched, and Muon needs at least three ``nn.Linear`` layers to
+    find). Its forward runs inside captured CUDA graphs during collection and
+    imagination: it must keep fixed shapes and must not synchronize with the
+    host. An actor with input normalizers may also define
+    ``update_normalizers(obs, goal)``; the learner calls it once per collected
+    step before the forward when it exists.
     """
 
     def forward(self, obs_hist: torch.Tensor, goal: torch.Tensor | None) -> torch.Tensor:
         """Return actions ``(batch, action_dim)`` for observations ``(batch, history, obs_dim)``."""
-        ...
-
-    def update_normalizers(self, obs: torch.Tensor, goal: torch.Tensor | None) -> None:
-        """Feed real collected observations and goals to the input normalizers.
-
-        Called once per collected step, before the forward. It must not
-        synchronize with the host when ``SuperMimicConfig.collect_graph`` is on.
-        """
         ...
 
     def __call__(self, obs_hist: torch.Tensor, goal: torch.Tensor | None) -> torch.Tensor:

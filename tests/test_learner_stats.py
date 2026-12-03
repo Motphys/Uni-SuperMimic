@@ -411,7 +411,8 @@ def test_stats_on_device_is_auto_by_default(tmp_path) -> None:
     with pytest.raises(RuntimeError, match="stats_on_device"):
         learner._read_dev_stats()
     learner.collect(3)  # the synced path still fills the lists
-    assert len(learner.stats["r"]) == 3 and len(learner.stats["done"]) == 1
+    assert len(learner.stats["r"]) == 3
+    assert float(sum(learner.stats["done"])) == pytest.approx(8.0)  # one step ends all 8
 
 
 def test_device_statistics_restart_each_training_run(tmp_path) -> None:

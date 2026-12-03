@@ -95,7 +95,7 @@ class ActorRunner:
         """The current observation of a record, computed by the MDP on its device."""
         state = self.mdp.codec.unflatten(record["s"])
         aux = {name: record[name] for name in self._aux_names}
-        return self.mdp.observe(state, record.get("a_prev"), record["xi"], aux).to(self.device)
+        return self.mdp.observe(state, record.get("a_prev"), record.get("xi"), aux).to(self.device)
 
     def _goal(self, record: Mapping[str, torch.Tensor]) -> torch.Tensor | None:
         """The current goal of a record, or ``None`` for a task without one."""
@@ -114,7 +114,11 @@ class ActorRunner:
         The selected rows are gathered first, so the MDP heads run on
         ``len(env_ids)`` rows exactly as they do for a selected-row reset.
         """
-        rows = {name: value[env_ids] for name, value in record.items()}
+        rows = {
+            name: value[env_ids]
+            for name, value in record.items()
+            if isinstance(value, torch.Tensor)
+        }
         self.obs_hist.set_rows_(env_ids.to(self.device), self._observation(rows))
 
     def act(self, record: Mapping[str, torch.Tensor]) -> torch.Tensor:
