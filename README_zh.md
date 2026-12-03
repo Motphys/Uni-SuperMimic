@@ -27,16 +27,16 @@ UniSuperMimic 由两部分组成，把 [SuperMimic](https://supermimic.github.io
 - **三种仿真后端**：策略和数据集配置不变，可在 mjwarp、MuJoCo、Motrix 之间切换。
 
 <p align="center">
-  <a href="docs/assets/supermimic_comparison.mp4"><img src="docs/assets/supermimic_comparison.gif" alt="SuperMimic 与参考动作对比" width="95%"></a>
-</p>
-
-<p align="center"><em>实体机器人为 SuperMimic 策略，蓝色半透明机器人为参考动作。点击图片查看 MP4。</em></p>
-
-<p align="center">
   <img src="docs/assets/time_comparison.png" alt="各 SuperMimic 项目的训练墙钟时间与报告的跟踪分数对比" width="95%">
 </p>
 
 <p align="center"><em>达到报告结果所需的训练墙钟时间（对数时间轴），右侧为各项目报告的跟踪分数。USM（MLP）的用时扣除了一次性编译，两条 mjwarp 成绩是 3 个 seed 的均值，CPU 仿真各行是单 seed 结果。USM（Joint Attention）展示每张 GPU 上单次训练的第 4,000 轮 checkpoint，用时包含训练循环内的编译。紫色行为 MetaCircle AI 在 H100 上训练 1,600 轮的公开纪录。历史 run 与消融存档见 <a href="docs/results_history.md">docs/results_history.md</a>（英文）。</em></p>
+
+<p align="center">
+  <img src="docs/assets/supermimic_comparison.gif" alt="SuperMimic 与参考动作对比" width="95%">
+</p>
+
+<p align="center"><em>实体机器人为 SuperMimic 策略，蓝色半透明机器人为参考动作。</em></p>
 
 论文：[*SuperMimic: Scaling Humanoid Whole-Body Control with One Differentiable World Model*](https://arxiv.org/abs/2610.28480)，Qiayuan Liao 等。
 
@@ -106,7 +106,7 @@ tasks/g1_super_mimic/              # G1 应用（发行版：unisupermimic-g1）
 │   │   ├── sim2sim.py             # 策略 I/O、网络形状和资产身份校验
 │   │   └── assets/robots/g1/      # G1 MJCF；mesh/URDF 下载后不纳入 git
 │   └── tests/                     # 应用测试（任务、环境、评估）
-docs/                              # 库指南、结果曲线、MP4、GIF
+docs/                              # 库指南、结果曲线、GIF
 tools/                             # 资产准备、检查点平均、绘图
 CHANGELOG.md, LICENSE, LICENSES/, pyproject.toml, uv.lock, Makefile
 ```

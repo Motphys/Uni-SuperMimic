@@ -27,16 +27,16 @@ UniSuperMimic brings [SuperMimic](https://supermimic.github.io) to **UniLab** in
 - **Three simulation backends**: switch between mjwarp, MuJoCo, and Motrix without changing the policy or dataset configuration.
 
 <p align="center">
-  <a href="docs/assets/supermimic_comparison.mp4"><img src="docs/assets/supermimic_comparison.gif" alt="SuperMimic policy and reference motion comparison" width="95%"></a>
-</p>
-
-<p align="center"><em>Solid robot: SuperMimic policy. Blue ghost: reference motion. Click the image to view the MP4.</em></p>
-
-<p align="center">
   <img src="docs/assets/time_comparison.png" alt="Training wall-clock time versus reported tracking score across SuperMimic projects" width="95%">
 </p>
 
 <p align="center"><em>Training wall-clock time to the reported result, with each project's reported tracking score (log-scale time axis). USM (MLP) times exclude one-off compilation. Its two mjwarp scores are three-seed means, and its CPU simulation runs use one seed. USM (Joint Attention) shows the 4,000-iteration checkpoints from one run per GPU, including in-loop compilation. The purple row shows MetaCircle AI’s 1,600-iteration H100 record. Historical runs and ablations are archived in <a href="docs/results_history.md">docs/results_history.md</a>.</em></p>
+
+<p align="center">
+  <img src="docs/assets/supermimic_comparison.gif" alt="SuperMimic policy and reference motion comparison" width="95%">
+</p>
+
+<p align="center"><em>Solid robot: SuperMimic policy. Blue ghost: reference motion.</em></p>
 
 Paper: [*SuperMimic: Scaling Humanoid Whole-Body Control with One Differentiable World Model*](https://arxiv.org/abs/2610.28480), Qiayuan Liao et al.
 
@@ -106,7 +106,7 @@ tasks/g1_super_mimic/              # the G1 application (distribution: unisuperm
 │   │   ├── sim2sim.py             # Policy I/O, network shape, and asset identity checks
 │   │   └── assets/robots/g1/      # G1 MJCF; meshes/URDF are downloaded and untracked
 │   └── tests/                     # application tests (task, environments, evaluation)
-docs/                              # Library guide, result curves, MP4, GIF
+docs/                              # Library guide, result curves, GIF
 tools/                             # Asset preparation, checkpoint averaging, plots
 CHANGELOG.md, LICENSE, LICENSES/, pyproject.toml, uv.lock, Makefile
 ```
