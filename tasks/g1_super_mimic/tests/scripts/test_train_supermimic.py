@@ -40,12 +40,12 @@ def _compose(backend: str = "mjwarp", *, recipe: str = "config") -> Any:
 
 
 def test_joint_attention_cli_accepts_hydra_overrides(monkeypatch, capsys) -> None:
-    args = ["unisupermimic-train", "joint-attention", "--cfg", "job", "algo.iterations=4000"]
+    args = ["unisupermimic-train", "joint-attention", "--cfg", "job", "algo.iterations=8000"]
     monkeypatch.setattr(sys, "argv", args)
     cli()
     cfg = OmegaConf.create(capsys.readouterr().out)
     assert cfg.algo.policy_type == "joint"
-    assert cfg.algo.iterations == 4000
+    assert cfg.algo.iterations == 8000
 
 
 def test_joint_boneseed_training_recipe() -> None:
@@ -60,7 +60,7 @@ def test_joint_boneseed_training_recipe() -> None:
         384,
     )
     assert (algo.lr, algo.pi_ema, algo.pi_opt, algo.wm_opt) == (0.00105, 0.995, "muon", "muon")
-    assert (run.iterations, run.checkpoint_every, algo.checkpoint_replay) == (8000, 2000, False)
+    assert (run.iterations, run.checkpoint_every, algo.checkpoint_replay) == (4000, 2000, False)
     assert (cfg.algo.seed, cfg.env.seed, cfg.algo.num_envs) == (0, 0, 4096)
     assert cfg.env.commands.motion.motion_files == ["data/library/bones_seed_compact.pt"]
 

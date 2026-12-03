@@ -14,7 +14,7 @@ algo:
   pi_opt: muon
   wm_opt: muon
   seed: 0
-  iterations: 8000
+  iterations: 4000
   num_envs: 4096
   amp: bf16
   compile: true

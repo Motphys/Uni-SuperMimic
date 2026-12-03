@@ -36,7 +36,7 @@ UniSuperMimic 由两部分组成，把 [SuperMimic](https://supermimic.github.io
   <img src="docs/assets/time_comparison.png" alt="各 SuperMimic 项目的训练墙钟时间与报告的跟踪分数对比" width="95%">
 </p>
 
-<p align="center"><em>达到报告结果所需的训练墙钟时间（对数时间轴），右侧为各项目报告的跟踪分数。UniSuperMimic 的各行是同一默认配方在不同硬件与仿真后端上的结果（RTX 4090 与 RTX 5090 的 mjwarp 两行为 3 seeds 均值，其余为单 seed），其中 MuJoCo 与 Motrix 在 CPU 上仿真、learner 在 GPU 上；UniSuperMimic 的训练时间不含一次性编译。历史 run 与消融存档见 <a href="docs/results_history.md">docs/results_history.md</a>（英文）。</em></p>
+<p align="center"><em>达到报告结果所需的训练墙钟时间（对数时间轴），右侧为各项目报告的跟踪分数。USM（MLP）的用时扣除了一次性编译，两条 mjwarp 成绩是 3 个 seed 的均值，CPU 仿真各行是单 seed 结果。USM（Joint Attention）展示每张 GPU 上单次训练的第 4,000 轮 checkpoint，用时包含训练循环内的编译。紫色行为 MetaCircle AI 在 H100 上训练 1,600 轮的公开纪录。历史 run 与消融存档见 <a href="docs/results_history.md">docs/results_history.md</a>（英文）。</em></p>
 
 论文：[*SuperMimic: Scaling Humanoid Whole-Body Control with One Differentiable World Model*](https://arxiv.org/abs/2610.28480)，Qiayuan Liao 等。
 
@@ -245,7 +245,7 @@ CUDA_VISIBLE_DEVICES=0 uv run unisupermimic-train \
 CUDA_VISIBLE_DEVICES=0 uv run unisupermimic-train joint-attention
 ```
 
-该配置使用 4,096 个 mjwarp 环境，默认训练 8,000 轮，每 2,000 轮保存一个 checkpoint。只跑到第 4,000 轮时，在命令末尾加上 `algo.iterations=4000`。
+该配置使用 4,096 个 mjwarp 环境，默认训练 4,000 轮，每 2,000 轮保存一个 checkpoint。要跑 8,000 轮的实验，在命令末尾加上 `algo.iterations=8000`。
 
 ### 后端与其他选项
 

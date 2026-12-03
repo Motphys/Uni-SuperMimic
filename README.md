@@ -36,7 +36,7 @@ UniSuperMimic brings [SuperMimic](https://supermimic.github.io) to **UniLab** in
   <img src="docs/assets/time_comparison.png" alt="Training wall-clock time versus reported tracking score across SuperMimic projects" width="95%">
 </p>
 
-<p align="center"><em>Training wall-clock time to the reported result, with each project's reported tracking score (log-scale time axis). The UniSuperMimic rows run the same default recipe on different hardware and simulation backends (the mjwarp rows on RTX 4090 and RTX 5090 are 3-seed means, the others single seed); MuJoCo and Motrix simulate on the CPU with the learner on the GPU; UniSuperMimic training times exclude one-off compilation. Historical runs and ablations are archived in <a href="docs/results_history.md">docs/results_history.md</a>.</em></p>
+<p align="center"><em>Training wall-clock time to the reported result, with each project's reported tracking score (log-scale time axis). USM (MLP) times exclude one-off compilation. Its two mjwarp scores are three-seed means, and its CPU simulation runs use one seed. USM (Joint Attention) shows the 4,000-iteration checkpoints from one run per GPU, including in-loop compilation. The purple row shows MetaCircle AI’s 1,600-iteration H100 record. Historical runs and ablations are archived in <a href="docs/results_history.md">docs/results_history.md</a>.</em></p>
 
 Paper: [*SuperMimic: Scaling Humanoid Whole-Body Control with One Differentiable World Model*](https://arxiv.org/abs/2610.28480), Qiayuan Liao et al.
 
@@ -249,7 +249,7 @@ Run the following command after preparing the G1 assets and the compact motion l
 CUDA_VISIBLE_DEVICES=0 uv run unisupermimic-train joint-attention
 ```
 
-The recipe uses 4,096 mjwarp environments and saves a checkpoint every 2,000 iterations. It trains for 8,000 iterations by default. To stop at the 4,000-iteration checkpoint, append `algo.iterations=4000`.
+The recipe uses 4,096 mjwarp environments and saves a checkpoint every 2,000 iterations. It trains for 4,000 iterations by default. To run the 8,000-iteration experiment, append `algo.iterations=8000`.
 
 ### Backend and Other Options
 
