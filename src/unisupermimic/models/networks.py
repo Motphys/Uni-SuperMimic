@@ -143,16 +143,22 @@ class WorldModel(nn.Module):
         return (self.net,)
 
     def inputs(
-        self, state: Any, action: torch.Tensor, normalized_context: torch.Tensor
+        self, state: Any, action: torch.Tensor, normalized_context: torch.Tensor | None
     ) -> torch.Tensor:
-        """The world-model input: ``codec features || action || normalized context``."""
-        return torch.cat((self.codec.features(state), action, normalized_context), -1)
+        """The world-model input: ``codec features || action || normalized context``.
+
+        ``normalized_context`` is ``None`` for a task without a context.
+        """
+        features_action = (self.codec.features(state), action)
+        if normalized_context is None:
+            return torch.cat(features_action, -1)
+        return torch.cat((*features_action, normalized_context), -1)
 
     def step(
         self,
         state: Any,
         action: torch.Tensor,
-        normalized_context: torch.Tensor,
+        normalized_context: torch.Tensor | None,
     ) -> Any:
         """Predict one increment for the transition and integrate it with the codec."""
         prediction = run_mlp(
@@ -167,7 +173,8 @@ class WorldModel(nn.Module):
 class Policy(nn.Module):
     """Encode a goal and decode it together with an observation history.
 
-    Tasks without a goal (``goal_dim`` 0) inject their own actor instead.
+    With ``goal_dim`` 0 there is no goal encoder and the decoder reads the
+    observation history alone.
     """
 
     def __init__(
@@ -184,29 +191,32 @@ class Policy(nn.Module):
     ):
         """Build the goal encoder and the history decoder (output layer scaled to 0.01)."""
         super().__init__()
-        if goal_dim <= 0:
-            raise ValueError(
-                "Policy needs a goal stream; inject another actor for a task without one"
-            )
+        if goal_dim < 0:
+            raise ValueError(f"Policy goal_dim must be non-negative, got {goal_dim}")
         self.hist = hist
-        self.enc = mlp(goal_dim, hidden, z_dim)
-        self.dec = mlp(z_dim + obs_dim * hist, hidden, action_dim)
+        self.enc: nn.Module | None = mlp(goal_dim, hidden, z_dim) if goal_dim else None
+        latent_dim = z_dim if goal_dim else 0
+        self.dec = mlp(latent_dim + obs_dim * hist, hidden, action_dim)
         output = self.dec[-1]
         assert isinstance(output, nn.Linear)
         with torch.no_grad():
             output.weight.mul_(0.01)
             output.bias.zero_()
         self.obs_norm = RunningNorm(obs_dim, no_sync=no_sync)
-        self.goal_norm = RunningNorm(goal_dim, no_sync=no_sync)
+        self.goal_norm: RunningNorm | None = (
+            RunningNorm(goal_dim, no_sync=no_sync) if goal_dim else None
+        )
         self.amp_dtype = amp_dtype
 
     @property
     def muon_modules(self) -> tuple[nn.Module, ...]:
         """Modules whose hidden Linear weights the Muon optimizer takes."""
-        return (self.enc, self.dec)
+        return tuple(module for module in (self.enc, self.dec) if module is not None)
 
     def forward(self, obs_hist: torch.Tensor, goal: torch.Tensor | None) -> torch.Tensor:
         """Consume ``(batch, hist, obs_dim)`` observations, newest last."""
+        if self.enc is None or self.goal_norm is None:
+            return run_mlp(self.dec, self.obs_norm(obs_hist).flatten(-2), self.amp_dtype)
         assert goal is not None
         latent = torch.tanh(run_mlp(self.enc, self.goal_norm(goal), self.amp_dtype))
         obs = self.obs_norm(obs_hist).flatten(-2)
@@ -214,9 +224,10 @@ class Policy(nn.Module):
 
     def update_normalizers(self, obs: torch.Tensor, goal: torch.Tensor | None) -> None:
         """Fold real observations and goals into the input normalizers."""
-        assert goal is not None
         self.obs_norm.update(obs)
-        self.goal_norm.update(goal)
+        if self.goal_norm is not None:
+            assert goal is not None
+            self.goal_norm.update(goal)
 
 
 class Critic(nn.Module):

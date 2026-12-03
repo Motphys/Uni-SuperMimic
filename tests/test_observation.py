@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 import torch
 
-from tests.fakes import STATE_KEY, FakeEnv
+from tests.fakes import STATE_KEY, FakeEnv, LinearActor
 from unisupermimic import ActorRunner, ObservationHistory, Policy
 from unisupermimic.inference import current_record
 
@@ -125,8 +125,12 @@ def test_runner_clips_only_when_asked_and_rejects_non_actors() -> None:
     clipped = ActorRunner(_policy(), env.supermimic_mdp, env.num_envs, action_clip=0.0)
     clipped.restart(record)
     assert torch.count_nonzero(clipped.act(record)) == 0
+    # Any module with the actor's forward does; the shapes fail closed instead.
+    linear = ActorRunner(LinearActor(OBS_DIM * HIST), env.supermimic_mdp, env.num_envs)
+    linear.restart(record)
+    assert linear.act(record).shape == (2, 2)
     with pytest.raises(TypeError, match="does not provide the SuperMimic actor contract"):
-        ActorRunner(torch.nn.Linear(3, 2), env.supermimic_mdp, env.num_envs)
+        ActorRunner(object(), env.supermimic_mdp, env.num_envs)
 
 
 def test_current_record_reads_the_state_key() -> None:

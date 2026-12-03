@@ -600,8 +600,11 @@ def test_collect_graph_matches_the_eager_step_bitwise(tmp_path, env_type) -> Non
             # call, then pure replays.
             assert graph._collect_post_graph.replaying == (step >= 3)
         else:
-            # FakeEnv reports episode statistics on every third step only; a step without
-            # them takes the eager path, and the fourth step with them is the capture.
+            # FakeEnv reports episode statistics on every third step only. The graph is
+            # first recorded with the fields of a step without them (``term``) and
+            # re-recorded once the first step with them (step 2) shows the fuller set; a
+            # step without them takes the eager path, and the fourth step with them
+            # after that is the capture.
             assert graph._collect_post_graph.replaying == (step >= 11)
         assert graph._collect_act_graph.replaying == (step >= 3)
         _assert_same_collect_state(eager, graph)

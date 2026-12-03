@@ -34,9 +34,24 @@ class TensorSpec:
     dtype: torch.dtype
 
 
+RESERVED_FIELDS = frozenset({"s", "s1", "a", "r", "done", "xi", "a_prev", "ep_step"})
+"""Record fields an auxiliary tensor may not shadow."""
+
+EP_STEP_SPEC = TensorSpec((), torch.int64)
+"""The optional episode clock a record may carry: the steps since the episode start."""
+
+
 def aux_specs(mdp: SuperMimicMdp) -> dict[str, TensorSpec]:
-    """Return the MDP's auxiliary schema as a plain dict in a stable order."""
-    return dict(mdp.aux_schema)
+    """Return the MDP's auxiliary schema as a plain dict in a stable order.
+
+    An auxiliary tensor named like a record field would silently replace it in
+    the schemas and in the replay buffer, so that fails closed here.
+    """
+    specs = dict(mdp.aux_schema)
+    clash = sorted(set(specs) & (RESERVED_FIELDS | OPTIONAL_LOGGING_FIELDS))
+    if clash:
+        raise ValueError(f"auxiliary tensors must not shadow record fields: {clash}")
+    return specs
 
 
 def task_spec(mdp: SuperMimicMdp) -> dict[str, Any]:
@@ -79,14 +94,12 @@ def spec_mismatches(saved: Any, current: Any, prefix: str = "") -> list[str]:
 def state_record_schema(mdp: SuperMimicMdp) -> dict[str, TensorSpec]:
     """Per-step tensors the environment publishes under ``STATE_KEY`` before a step."""
     action_dim = mdp.codec.action_dim
-    schema = {
-        "s": TensorSpec((mdp.codec.state_dim,), torch.float32),
-        "xi": TensorSpec((mdp.context_dim,), torch.float32),
-    }
+    schema = {"s": TensorSpec((mdp.codec.state_dim,), torch.float32)}
+    if mdp.context_dim:
+        schema["xi"] = TensorSpec((mdp.context_dim,), torch.float32)
     if mdp.uses_previous_action:
         schema["a_prev"] = TensorSpec((action_dim,), torch.float32)
     schema.update(aux_specs(mdp))
-    schema["ep_step"] = TensorSpec((), torch.int64)
     return schema
 
 
@@ -100,15 +113,18 @@ def transition_record_schema(mdp: SuperMimicMdp) -> dict[str, TensorSpec]:
     }
     if mdp.uses_previous_action:
         schema["a_prev"] = TensorSpec((action_dim,), torch.float32)
-    schema["xi"] = TensorSpec((mdp.context_dim,), torch.float32)
+    if mdp.context_dim:
+        schema["xi"] = TensorSpec((mdp.context_dim,), torch.float32)
     schema["r"] = TensorSpec((), torch.float32)
     schema.update(aux_specs(mdp))
-    schema["ep_step"] = TensorSpec((), torch.int64)
     schema["done"] = TensorSpec((), torch.bool)
     return schema
 
 
-OPTIONAL_LOGGING_FIELDS = frozenset({"term", "ep_len", "ep_ret_norm"})
+OPTIONAL_LOGGING_KEYS = ("ep_len", "ep_ret_norm", "term")
+"""The optional transition fields, in the order the learner reads them."""
+
+OPTIONAL_LOGGING_FIELDS = frozenset(OPTIONAL_LOGGING_KEYS)
 """Optional transition fields: hard terminations and masked episode statistics, used for logging only."""
 
 
@@ -122,9 +138,12 @@ def replay_schema(mdp: SuperMimicMdp) -> dict[str, TensorSpec]:
     }
     if mdp.uses_previous_action:
         schema["a_prev"] = TensorSpec((action_dim,), torch.float32)
-    schema["xi"] = TensorSpec((mdp.context_dim,), torch.float32)
+    if mdp.context_dim:
+        schema["xi"] = TensorSpec((mdp.context_dim,), torch.float32)
     schema["r"] = TensorSpec((), torch.float32)
     schema.update(aux_specs(mdp))
+    # The learner keeps the episode clock itself (from ``done``) unless the
+    # environment publishes one; the replay buffer always stores it.
     schema["ep_step"] = TensorSpec((), torch.int32)
     schema["done"] = TensorSpec((), torch.bool)
     return schema
@@ -149,13 +168,17 @@ def _dtype_matches(value: torch.Tensor, dtype: torch.dtype) -> bool:
 
 
 def validate_record(record: Mapping[str, Any], schema: Mapping[str, TensorSpec], what: str) -> None:
-    """Fail closed unless ``record`` holds exactly ``schema`` with the right shapes and dtypes."""
+    """Fail closed unless every field of ``schema`` is in ``record`` with the right shape and dtype.
+
+    Fields beyond the schema (the optional logging ones, an episode clock, anything
+    else the environment publishes) are left alone; an ``ep_step`` that is present
+    must be an integer scalar.
+    """
     missing = sorted(set(schema) - set(record))
-    unexpected = sorted(set(record) - set(schema) - OPTIONAL_LOGGING_FIELDS)
-    if missing or unexpected:
-        raise ValueError(
-            f"{what} does not match the SuperMimic contract: missing {missing}, unexpected {unexpected}"
-        )
+    if missing:
+        raise ValueError(f"{what} does not match the SuperMimic contract: missing {missing}")
+    if "ep_step" in record:
+        schema = {**schema, "ep_step": EP_STEP_SPEC}
     for name, spec in schema.items():
         value = record[name]
         if not isinstance(value, torch.Tensor):
@@ -169,7 +192,10 @@ def validate_record(record: Mapping[str, Any], schema: Mapping[str, TensorSpec],
 
 
 __all__ = [
+    "EP_STEP_SPEC",
     "OPTIONAL_LOGGING_FIELDS",
+    "OPTIONAL_LOGGING_KEYS",
+    "RESERVED_FIELDS",
     "STATE_KEY",
     "TRANSITION_KEY",
     "TRANSITION_ONLY_FIELDS",

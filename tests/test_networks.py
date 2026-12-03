@@ -176,9 +176,16 @@ def test_policy_and_critic_shapes_and_dtypes() -> None:
     assert action.dtype == value.dtype == torch.float32
     assert torch.count_nonzero(policy.dec[-1].bias) == 0
     assert policy.muon_modules == (policy.enc, policy.dec)
-    # The default policy is goal-conditioned; a task without a goal injects its own actor.
-    with pytest.raises(ValueError, match="needs a goal stream"):
-        Policy(obs_dim=5, goal_dim=0, action_dim=action_dim)
+    # A task without a goal gets a goal-less policy: no goal encoder, one Muon stream,
+    # and the decoder reads the history alone.
+    plain = Policy(obs_dim=5, goal_dim=0, action_dim=action_dim, hist=4, z_dim=3)
+    plain_action = plain(torch.randn(batch_size, 4, 5), None)
+    assert plain_action.shape == (batch_size, action_dim)
+    assert plain.enc is None and plain.goal_norm is None
+    assert plain.muon_modules == (plain.dec,)
+    assert plain.dec[0].in_features == 5 * 4
+    with pytest.raises(ValueError, match="goal_dim must be non-negative"):
+        Policy(obs_dim=5, goal_dim=-1, action_dim=action_dim)
 
 
 def test_run_mlp_autocast_follows_input_device() -> None:

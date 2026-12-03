@@ -23,6 +23,7 @@ from unilab.base.contracts.env import EnvProtocol
 
 from unisupermimic.config import RunConfig, SuperMimicConfig
 from unisupermimic.contracts import (
+    OPTIONAL_LOGGING_KEYS,
     STATE_KEY,
     TRANSITION_KEY,
     Aux,
@@ -41,7 +42,14 @@ from unisupermimic.contracts import (
     transition_record_schema,
     validate_record,
 )
-from unisupermimic.contracts.codec import StateCodec
+from unisupermimic.contracts.codec import (
+    StateCodec,
+    state_batch_size,
+    state_rollout,
+    state_slice,
+    state_stack,
+    state_stack_dim,
+)
 from unisupermimic.inference import ObservationHistory
 from unisupermimic.models.networks import Critic, Policy, WorldModel, run_mlp
 from unisupermimic.models.optim import MuonAdam
@@ -71,6 +79,10 @@ COLLECT_STAT_NAMES = ("sim_rew", "ep_len", "ep_ret_norm", "term_frac")
 # boundary (~32x4096 rollout); chunk the geometry-heavy reward/critic inputs
 # there. Other backends keep a single fused call so their hot path is unchanged.
 _SAFE_GEOMETRY_BATCH = 4096 if getattr(torch.version, "hip", None) is not None else 0
+
+
+_EPISODE_STAT_KEYS = ("ep_len", "ep_ret_norm", "term")
+"""The optional transition fields of the episode statistics; each is optional on its own."""
 
 
 def _empty_stats() -> dict[str, list[torch.Tensor | float]]:
@@ -166,6 +178,14 @@ class _CriticGraph:
 def _aux_of(record: Mapping[str, torch.Tensor], names: Sequence[str]) -> dict[str, torch.Tensor]:
     """The auxiliary tensors of one record, in schema order."""
     return {name: record[name] for name in names}
+
+
+def _moved(record: Mapping[str, Any], device: torch.device) -> dict[str, Any]:
+    """A bridged record: its tensors on the learner device, anything else as published."""
+    return {
+        key: value.to(device) if isinstance(value, torch.Tensor) else value
+        for key, value in record.items()
+    }
 
 
 class SuperMimicLearner:
@@ -317,20 +337,27 @@ class SuperMimicLearner:
         self.mdp: SuperMimicMdp = mdp.to(self.device) if self._bridged else mdp
         self.codec: StateCodec = self.mdp.codec
         self._aux_names = tuple(aux_specs(self.mdp))
+        self._has_context = self.mdp.context_dim > 0
         self._state_schema = state_record_schema(self.mdp)
         self._transition_schema = transition_record_schema(self.mdp)
-        self._post_step_keys = (
+        # What the post-step work reads. The required transition fields are known
+        # here; the optional logging fields a transition carries join per step
+        # (``_post_step_optional``), so the post-step graph is recorded with
+        # exactly those of the steps it replays.
+        self._post_step_fixed = (
             "s",
             "s1",
             "a",
-            "xi",
+            *(("xi",) if self._has_context else ()),
             "r",
             *self._aux_names,
-            "ep_len",
-            "ep_ret_norm",
-            "done",
-            "term",
         )
+        self._post_step_optional: tuple[str, ...] | None = None
+        self._post_step_keys = (*self._post_step_fixed, "done")
+        # Whether the task's ``advance_aux`` reads the imagined step, and the
+        # learner's own episode clock (``None`` while the environment publishes one).
+        self._aux_step = bool(getattr(self.mdp, "aux_advance_reads_step", False))
+        self._ep_step: torch.Tensor | None = None
         self._transition_checked = False
 
         self.wm = WorldModel(
@@ -355,13 +382,29 @@ class SuperMimicLearner:
         # whose parameters, buffers and state it trains, snapshots and checkpoints.
         self.actor: SuperMimicActor = actor
         self.actor_module = cast(nn.Module, actor).to(self.device)
+        # An actor with input normalizers defines ``update_normalizers``; bound once.
+        self._update_actor_normalizers = getattr(self.actor, "update_normalizers", None)
         self.critic = Critic(
             self._critic_input_dim(),
             config.critic_hidden,
             amp_dtype=config.amp_dtype,
             no_sync=config.no_sync,
         ).to(self.device)
-        validate_record(self._state_info(), self._state_schema, f"state.info['{STATE_KEY}']")
+        initial_info = self._state_info()
+        validate_record(initial_info, self._state_schema, f"state.info['{STATE_KEY}']")
+        # The episode clock is the environment's when its records carry ``ep_step``,
+        # else the learner counts the steps since each row's last ``done`` (an
+        # environment that resets rows without a ``done`` publishes ``ep_step``).
+        # Records may carry more than the schema; only the schema's fields (and the
+        # clock) reach the captured step, each as a tensor copy.
+        self._env_ep_step = "ep_step" in initial_info
+        self._state_keys = (*self._state_schema, *(("ep_step",) if self._env_ep_step else ()))
+        self._project_state = set(initial_info) != set(self._state_keys)
+        self._ep_step = (
+            None
+            if self._env_ep_step
+            else torch.zeros(env.num_envs, dtype=torch.int64, device=self.device)
+        )
         self.pi_avg = None
         # Calls made so far to ``_update_ema``; torch's own counter lives on the device and
         # reading it would synchronize (see ``_update_ema``).
@@ -559,9 +602,11 @@ class SuperMimicLearner:
         state = self.env.state
         if state is None:
             state = self.env.init_state()
+            if self._ep_step is not None:
+                self._ep_step.zero_()
         info: dict[str, torch.Tensor] = state.info[STATE_KEY]
         if self._bridged:
-            info = {key: value.to(self.device) for key, value in info.items()}
+            info = _moved(info, self.device)
         return info
 
     def _critic_input_dim(self) -> int:
@@ -571,27 +616,27 @@ class SuperMimicLearner:
             features = self.mdp.critic_features(
                 self.codec.unflatten(info["s"]),
                 _aux_of(info, self._aux_names),
-                self.mdp.normalize_context(info["xi"]),
+                self.mdp.normalize_context(info["xi"]) if self._has_context else None,
             )
         return int(features.shape[-1])
 
     def _wm_rollout(
-        self, states: torch.Tensor, actions: torch.Tensor, contexts: torch.Tensor
-    ) -> tuple[torch.Tensor, ...]:
-        """Roll the world model ``wm_window`` open-loop steps from each window start."""
+        self, states: torch.Tensor, actions: torch.Tensor, contexts: torch.Tensor | None
+    ) -> Any:
+        """Roll the world model ``wm_window`` open-loop steps from each window start.
+
+        The predictions are stacked along a new window axis (dimension 1), in
+        whatever layout the codec's state has.
+        """
         state = self.codec.unflatten(states[:, 0])
         predictions = []
         for index in range(self.config.wm_window):
-            state = self.wm.step(
-                state,
-                actions[:, index],
-                self.mdp.normalize_context(contexts[:, index]),
+            normalized = (
+                None if contexts is None else self.mdp.normalize_context(contexts[:, index])
             )
+            state = self.wm.step(state, actions[:, index], normalized)
             predictions.append(state)
-        return tuple(
-            torch.stack([prediction[part] for prediction in predictions], 1)
-            for part in range(len(predictions[0]))
-        )
+        return state_stack_dim(predictions, 1)
 
     def _wm_err(
         self, predicted: tuple[torch.Tensor, ...], next_states: torch.Tensor, mask: torch.Tensor
@@ -607,15 +652,23 @@ class SuperMimicLearner:
         state: Any,
         obs_hist: torch.Tensor,
         previous_action: torch.Tensor | None,
-        context: torch.Tensor,
+        context: torch.Tensor | None,
         aux: Aux,
-        normalized_context: torch.Tensor,
+        normalized_context: torch.Tensor | None,
         goal: torch.Tensor | None,
     ) -> tuple[Any, torch.Tensor | None, torch.Tensor, Aux, torch.Tensor | None]:
-        """One imagined step: act, roll the world model, observe, shift the history."""
+        """One imagined step: act, roll the world model, observe, shift the history.
+
+        A task whose ``advance_aux`` reads the imagined step receives the landing
+        state and the action that led there.
+        """
         action = self.actor(obs_hist, goal)
         next_state = self.wm.step(state, cast(torch.Tensor, action), normalized_context)
-        next_aux = self.mdp.advance_aux(aux)
+        if self._aux_step:
+            advance = cast("Callable[..., Aux]", self.mdp.advance_aux)
+            next_aux = advance(aux, next_state=next_state, action=cast(torch.Tensor, action))
+        else:
+            next_aux = self.mdp.advance_aux(aux)
         # A task that ignores the previous action sees ``None`` here, as in ``collect``.
         previous = action if self.mdp.uses_previous_action else None
         obs = self.mdp.add_noise(self.mdp.observe(next_state, previous, context, next_aux))
@@ -639,7 +692,7 @@ class SuperMimicLearner:
         self,
         state: Any,
         aux: Aux,
-        normalized_context: torch.Tensor,
+        normalized_context: torch.Tensor | None,
     ) -> torch.Tensor:
         """The task's critic features of one imagined state."""
         return self.mdp.critic_features(state, aux, normalized_context)
@@ -652,14 +705,14 @@ class SuperMimicLearner:
         previous_action: torch.Tensor | None,
     ) -> tuple[torch.Tensor, torch.Tensor]:
         """``_reward_term`` in ROCm-safe chunks, otherwise in one call."""
-        size = next(iter(aux.values())).shape[0] if aux else action.shape[0]
+        size = next(iter(aux.values())).shape[0] if aux else state_batch_size(state)
         if not _SAFE_GEOMETRY_BATCH or size <= _SAFE_GEOMETRY_BATCH:
             return self._reward_term_fn(state, aux, action, previous_action)
         reward_parts, done_parts = [], []
         for start in range(0, size, _SAFE_GEOMETRY_BATCH):
             stop = start + _SAFE_GEOMETRY_BATCH
             reward, done = self._reward_term_fn(
-                tuple(item[start:stop] for item in state),  # type: ignore[arg-type]
+                state_slice(state, start, stop),
                 {name: value[start:stop] for name, value in aux.items()},
                 action[start:stop],
                 None if previous_action is None else previous_action[start:stop],
@@ -672,10 +725,10 @@ class SuperMimicLearner:
         self,
         state: Any,
         aux: Aux,
-        normalized_context: torch.Tensor,
+        normalized_context: torch.Tensor | None,
     ) -> torch.Tensor:
         """``_critic_input`` in ROCm-safe chunks, otherwise in one call."""
-        size = next(iter(aux.values())).shape[0] if aux else normalized_context.shape[0]
+        size = next(iter(aux.values())).shape[0] if aux else state_batch_size(state)
         if not _SAFE_GEOMETRY_BATCH or size <= _SAFE_GEOMETRY_BATCH:
             return self._critic_input_fn(state, aux, normalized_context)
         parts = []
@@ -683,9 +736,9 @@ class SuperMimicLearner:
             stop = start + _SAFE_GEOMETRY_BATCH
             parts.append(
                 self._critic_input_fn(
-                    tuple(item[start:stop] for item in state),  # type: ignore[arg-type]
+                    state_slice(state, start, stop),
                     {name: value[start:stop] for name, value in aux.items()},
-                    normalized_context[start:stop],
+                    None if normalized_context is None else normalized_context[start:stop],
                 )
             )
         return torch.cat(parts)
@@ -695,6 +748,10 @@ class SuperMimicLearner:
         """Collect ``n_steps`` environment steps into the replay buffer."""
         for _ in range(n_steps):
             info = self._state_info()
+            if self._project_state or len(info) != len(self._state_keys):
+                # More than the schema's fields (and the clock): keep those, so the
+                # captured step sees the same keys on every step.
+                info = {key: info[key] for key in self._state_keys}
             act_graph = self._collect_act_graph
             if act_graph is None:
                 (action,) = self._act_body(info)
@@ -706,14 +763,43 @@ class SuperMimicLearner:
                 step_state = self.env.step(action)
             transition = step_state.info[TRANSITION_KEY]
             if self._bridged:
-                transition = {key: value.to(self.device) for key, value in transition.items()}
+                transition = _moved(transition, self.device)
             if not self._transition_checked:
                 validate_record(
                     transition, self._transition_schema, f"step().info['{TRANSITION_KEY}']"
                 )
                 self._transition_checked = True
-            self.buffer.add(transition)
             post_graph = self._collect_post_graph
+            seen = self._post_step_optional or ()
+            optional = tuple(
+                key for key in OPTIONAL_LOGGING_KEYS if key in transition or key in seen
+            )
+            if optional != seen:
+                # The first transition, or one with an optional logging field not seen
+                # before: the post-step graph is recorded with every such field the
+                # environment publishes, and a new one re-records it. A step without
+                # one of them takes the eager path below.
+                self._post_step_optional = optional
+                self._post_step_keys = (
+                    *self._post_step_fixed,
+                    *(key for key in ("ep_len", "ep_ret_norm") if key in optional),
+                    "done",
+                    *(("term",) if "term" in optional else ()),
+                )
+                if post_graph is not None:
+                    post_graph.reset()
+            # The replay buffer always stores an episode clock: the transition's own,
+            # else the one of the state it started from, else the learner's count (the
+            # count of the step that led to the transition; it restarts on the rows
+            # that ended).
+            if "ep_step" in transition:
+                stored = transition
+            else:
+                clock = info["ep_step"] if "ep_step" in info else self._ep_step
+                stored = {**transition, "ep_step": clock}
+            self.buffer.add(stored)
+            if self._ep_step is not None:
+                self._ep_step.copy_(torch.where(transition["done"], 0, self._ep_step + 1))
             if post_graph is not None and all(key in transition for key in self._post_step_keys):
                 post_graph.step(
                     self._post_step_body, {key: transition[key] for key in self._post_step_keys}
@@ -732,11 +818,12 @@ class SuperMimicLearner:
         """
         state = self.codec.unflatten(info["s"])
         aux = _aux_of(info, self._aux_names)
-        obs = self.mdp.add_noise(self.mdp.observe(state, info.get("a_prev"), info["xi"], aux))
-        fresh = info["ep_step"] == 0
+        obs = self.mdp.add_noise(self.mdp.observe(state, info.get("a_prev"), info.get("xi"), aux))
+        fresh = info["ep_step"] == 0 if self._env_ep_step else self._ep_step == 0
         self.history.push_(obs, fresh)
         goal = self.mdp.goal(state, aux)
-        self.actor.update_normalizers(obs, goal)
+        if self._update_actor_normalizers is not None:
+            self._update_actor_normalizers(obs, goal)
         action = self.actor(self.obs_hist, goal)
         clip = self.config.action_clip
         if clip is not None:
@@ -746,10 +833,8 @@ class SuperMimicLearner:
             action = action + noise if clip is None else torch.clamp(action + noise, -clip, clip)
         if self._exam_rows:
             assert self.pi_avg is not None
-            exam_action = self.pi_avg.module(
-                self.obs_hist[-self._exam_rows :],
-                goal[-self._exam_rows :],  # type: ignore[index]
-            )
+            exam_goal = None if goal is None else goal[-self._exam_rows :]
+            exam_action = self.pi_avg.module(self.obs_hist[-self._exam_rows :], exam_goal)
             override = exam_action if clip is None else torch.clamp(exam_action, -clip, clip)
             action[-self._exam_rows :] = override.to(action.dtype)
         return (action,)
@@ -758,9 +843,8 @@ class SuperMimicLearner:
         """The learner's work after an env step: world-model normalizers, then statistics."""
         initial = self.codec.unflatten(transition["s"])
         next_state = self.codec.unflatten(transition["s1"])
-        self.wm.in_norm.update(
-            self.wm.inputs(initial, transition["a"], self.mdp.normalize_context(transition["xi"]))
-        )
+        context = self.mdp.normalize_context(transition["xi"]) if self._has_context else None
+        self.wm.in_norm.update(self.wm.inputs(initial, transition["a"], context))
         self.wm.out_norm.update(self.codec.targets(initial, next_state))
         self.wm.inc_norm.update(self.codec.increments(initial, next_state))
         if self._dev_stats is not None:
@@ -776,34 +860,46 @@ class SuperMimicLearner:
             # never hard-terminate, so this is the observable for whether
             # the exams are improving.
             rows = slice(self.env.num_envs - self._exam_rows, None)
+            landing = self.codec.unflatten(transition["s1"][rows])
             danger = self.mdp.soft_termination(
-                self.codec.unflatten(transition["s1"][rows]),
-                self._exam_next_aux(transition, rows),
+                landing, self._exam_next_aux(transition, rows, landing)
             )
             self.stats["exam_surv"].append((danger < 0.5).float().mean())
-        if "ep_len" in transition:
+        if any(key in transition for key in _EPISODE_STAT_KEYS):
             # Episode statistics are full-width and masked (non-done rows
             # carry zero), so aggregate with the done count. Exam episodes
-            # stay out of them: their only end is the clip end.
+            # stay out of them: their only end is the clip end. Each of the
+            # three fields is optional on its own.
             done = transition["done"]
-            term = transition["term"]
+            term = transition.get("term")
+            if term is None:
+                term = torch.zeros_like(done)
             if self._exam_rows:
                 done = done[: self.env.num_envs - self._exam_rows]
                 term = term[: self.env.num_envs - self._exam_rows]
             done_count = float(done.sum())
             if done_count > 0.0:
-                self.stats["ep_len"].append(float(transition["ep_len"].sum()) / done_count)
-                self.stats["ep_ret"].append(float(transition["ep_ret_norm"].sum()) / done_count)
+                if "ep_len" in transition:
+                    self.stats["ep_len"].append(float(transition["ep_len"].sum()) / done_count)
+                if "ep_ret_norm" in transition:
+                    self.stats["ep_ret"].append(float(transition["ep_ret_norm"].sum()) / done_count)
             self.stats["term"].append(term.float().sum())
             self.stats["done"].append(done.float().sum())
 
     def _exam_next_aux(
-        self, transition: dict[str, torch.Tensor], rows: slice
+        self, transition: dict[str, torch.Tensor], rows: slice, landing: Any
     ) -> dict[str, torch.Tensor]:
-        """The exam rows' auxiliary tensors one step after the transition."""
-        return dict(
-            self.mdp.advance_aux({name: transition[name][rows] for name in self._aux_names})
-        )
+        """The exam rows' auxiliary tensors one step after the transition.
+
+        ``landing`` is the unflattened ``s1`` of those rows; a task whose
+        ``advance_aux`` reads the imagined step gets it and the action, the others
+        pay for neither.
+        """
+        aux = {name: transition[name][rows] for name in self._aux_names}
+        if not self._aux_step:
+            return dict(self.mdp.advance_aux(aux))
+        advance = cast("Callable[..., Aux]", self.mdp.advance_aux)
+        return dict(advance(aux, next_state=landing, action=transition["a"][rows]))
 
     def _post_step_body(self, inputs: dict[str, torch.Tensor]) -> tuple:
         # The ``collect_graph`` body: ``_post_step`` on the device-side statistics path
@@ -814,7 +910,7 @@ class SuperMimicLearner:
 
     def _wm_loss_grads(self, window: dict[str, torch.Tensor]) -> tuple[torch.Tensor, torch.Tensor]:
         """Forward, loss and backward of one window (eager and graph-replayed alike)."""
-        predicted = self._wm_rollout_fn(window["s"], window["a"], window["xi"])
+        predicted = self._wm_rollout_fn(window["s"], window["a"], window.get("xi"))
         loss, last_error = self._wm_err_fn(predicted, window["s1"], window["mask"])
         self.opt_wm.zero_grad(set_to_none=True)
         loss.backward()
@@ -897,6 +993,9 @@ class SuperMimicLearner:
             assert isinstance(self.env, ExamEnv)
             self.env.enable_supermimic_exams(self._exam_rows_planned)
             self._exam_rows = self._exam_rows_planned
+            if self._ep_step is not None:
+                # The activation reset the exam rows: their episodes start over.
+                self._ep_step[-self._exam_rows :] = 0
             # Both collect graphs recorded a Python branch on the exam rows; they warm
             # up and are recorded again on their next use.
             for graph in (self._collect_act_graph, self._collect_post_graph):
@@ -973,7 +1072,7 @@ class SuperMimicLearner:
         self,
         start: dict[str, torch.Tensor],
         history: dict[str, torch.Tensor],
-        normalized_context: torch.Tensor,
+        normalized_context: torch.Tensor | None,
         v_mean: torch.Tensor,
         v_std: torch.Tensor,
         set_to_none: bool,
@@ -988,14 +1087,14 @@ class SuperMimicLearner:
         captured (ATen's synchronizes with the host).
         """
         state = self.codec.unflatten(start["s"])
-        context, previous_action = start["xi"], start.get("a_prev")
+        context, previous_action = start.get("xi"), start.get("a_prev")
         uses_previous = self.mdp.uses_previous_action
         aux: Aux = _aux_of(start, self._aux_names)
         with torch.no_grad():
             obs_hist = self.mdp.observe(
                 self.codec.unflatten(history["s"]),
                 history.get("a_prev"),
-                history["xi"],
+                history.get("xi"),
                 _aux_of(history, self._aux_names),
             )
         obs_hist = self.mdp.add_noise(obs_hist)
@@ -1024,9 +1123,7 @@ class SuperMimicLearner:
             """Stack the horizon's tensors and flatten them into one batch."""
             return torch.stack(parts).flatten(0, 1)
 
-        all_states = tuple(
-            flatten([item[index] for item in states]) for index in range(len(states[0]))
-        )
+        all_states = state_stack(states)
         flat_aux = {
             name: flatten([step_aux[name] for step_aux in all_aux]) for name in self._aux_names
         }
@@ -1081,7 +1178,7 @@ class SuperMimicLearner:
         return self._pi_loss_grads(
             inputs["start"],
             inputs["history"],
-            inputs["normalized_context"],
+            inputs.get("normalized_context"),
             inputs["v_mean"],
             inputs["v_std"],
             set_to_none=False,
@@ -1136,7 +1233,8 @@ class SuperMimicLearner:
         ``(policy loss, value loss, imagined reward, policy gradient norm, imagined survival)``.
         """
         start, history = self._sample_valid_starts(self.config.pi_batch)
-        normalized_context = self.mdp.normalize_context(start["xi"])
+        context = start.get("xi")
+        normalized_context = None if context is None else self.mdp.normalize_context(context)
         batch_size = self.config.pi_batch
         _set_requires_grad(self.wm, False)
         _set_requires_grad(self.critic, False)
@@ -1179,7 +1277,12 @@ class SuperMimicLearner:
                     {
                         "start": start,
                         "history": history,
-                        "normalized_context": normalized_context,
+                        # A graph input is a tensor buffer; a task without a context has none.
+                        **(
+                            {}
+                            if normalized_context is None
+                            else {"normalized_context": normalized_context}
+                        ),
                         "v_mean": self._v_mean,
                         "v_std": self._v_std,
                     },
@@ -1193,16 +1296,7 @@ class SuperMimicLearner:
         value_loss = torch.zeros((), device=self.device)
         if not self.config.no_critic:
             with torch.no_grad():
-                critic_states = tuple(
-                    torch.cat(
-                        (
-                            initial_state[index].unsqueeze(0),
-                            torch.stack([item[index].detach() for item in states]),
-                        ),
-                        0,
-                    ).flatten(0, 1)
-                    for index in range(len(states[0]))
-                )
+                critic_states = state_rollout(initial_state, states)
                 critic_aux = {
                     name: torch.cat(
                         (start[name].unsqueeze(0), torch.stack([step[name] for step in all_aux])),
@@ -1211,7 +1305,9 @@ class SuperMimicLearner:
                     for name in self._aux_names
                 }
                 critic_context = (
-                    normalized_context.unsqueeze(0)
+                    None
+                    if normalized_context is None
+                    else normalized_context.unsqueeze(0)
                     .expand(self.config.horizon + 1, -1, -1)
                     .flatten(0, 1)
                 )
@@ -1620,19 +1716,21 @@ class SuperMimicLearner:
             # never hard-terminate, so this is the observable for whether
             # the exams are improving.
             rows = slice(self.env.num_envs - self._exam_rows, None)
+            landing = self.codec.unflatten(transition["s1"][rows])
             danger = self.mdp.soft_termination(
-                self.codec.unflatten(transition["s1"][rows]),
-                self._exam_next_aux(transition, rows),
+                landing, self._exam_next_aux(transition, rows, landing)
             )
             row += [one, (danger < 0.5).float().mean().to(float64)]
         else:
             row += [zero, zero]
-        if "ep_len" in transition:
+        if any(key in transition for key in _EPISODE_STAT_KEYS):
             # Episode statistics are full-width and masked (non-done rows
             # carry zero), so aggregate with the done count. Exam episodes
             # stay out of them: their only end is the clip end.
             done = transition["done"]
-            term = transition["term"]
+            term = transition.get("term")
+            if term is None:
+                term = torch.zeros_like(done)
             if self._exam_rows:
                 done = done[: self.env.num_envs - self._exam_rows]
                 term = term[: self.env.num_envs - self._exam_rows]
@@ -1641,13 +1739,18 @@ class SuperMimicLearner:
             divisor = torch.where(ended, done_count.to(float64), one)
             # ``ep_len`` / ``ep_ret_norm`` are full-width and summed uncut (as in the
             # synced path), so a step with no counted end must drop out entirely.
-            row[2:7] = [
+            # Each of the three fields is optional on its own.
+            row[2:5] = [
                 done_count.to(float64),
                 term.float().sum().to(float64),
                 ended.to(float64),
-                torch.where(ended, transition["ep_len"].sum().to(float64) / divisor, zero),
-                torch.where(ended, transition["ep_ret_norm"].sum().to(float64) / divisor, zero),
             ]
+            if "ep_len" in transition:
+                row[5] = torch.where(ended, transition["ep_len"].sum().to(float64) / divisor, zero)
+            if "ep_ret_norm" in transition:
+                row[6] = torch.where(
+                    ended, transition["ep_ret_norm"].sum().to(float64) / divisor, zero
+                )
         self._dev_stats.add_(torch.stack(row))
 
     def _read_dev_stats(self) -> dict[str, float]:

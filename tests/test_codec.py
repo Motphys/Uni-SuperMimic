@@ -41,8 +41,13 @@ def test_dimensions_follow_the_joint_count() -> None:
         "structured": False,
         "dt": 0.02,
     }
-    with pytest.raises(ValueError, match="num_joints must be a positive int"):
-        FloatingBaseCodec(0)
+    # Zero joints is a free body: the object part of a task's composite codec.
+    free_body = FloatingBaseCodec(0)
+    assert free_body.state_dim == free_body.feature_dim == 13
+    assert free_body.action_dim == 0 and free_body.increment_dim == 12
+    for bad in (-1, True, 2.0):
+        with pytest.raises(ValueError, match="num_joints must be a non-negative int"):
+            FloatingBaseCodec(bad)
     with pytest.raises(ValueError, match="dt must be positive"):
         FloatingBaseCodec(3, dt=0.0)
 

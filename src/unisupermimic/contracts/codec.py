@@ -10,7 +10,8 @@ reference implementation for a floating-base robot with scalar joints.
 from __future__ import annotations
 
 import copy
-from typing import Any, Protocol, TypeVar
+from collections.abc import Callable, Mapping, Sequence
+from typing import Any, Protocol, TypeVar, cast
 
 import torch
 
@@ -26,6 +27,89 @@ from unisupermimic.contracts.geometry import (
 )
 
 State = TypeVar("State")
+
+
+def _leaf(state: Any) -> Any:
+    """The first tensor of a state, descending through (nested) tuples and mappings."""
+    while not isinstance(state, torch.Tensor):
+        if not isinstance(state, (Mapping, tuple)) or not state:
+            raise _wrong_layout(state)
+        state = next(iter(state.values())) if isinstance(state, Mapping) else state[0]
+    return state
+
+
+def state_batch_size(state: Any) -> int:
+    """The leading batch dimension of a state, whatever its layout (tensor, tuple or mapping)."""
+    return int(_leaf(state).shape[0])
+
+
+def state_device(state: Any) -> torch.device:
+    """The device of a state's tensors."""
+    return _leaf(state).device
+
+
+def _wrong_layout(value: Any) -> TypeError:
+    """The error for a state leaf that is neither a tensor nor a non-empty container of them."""
+    return TypeError(
+        f"a state is a tensor or holds tensors in tuples and mappings, got "
+        f"{type(value).__name__}{'' if value else ' (empty)'}"
+    )
+
+
+def _map_state(function: Callable[[torch.Tensor], Any], state: Any) -> Any:
+    """Apply ``function`` to every tensor of a state, keeping its (nested) layout."""
+    if isinstance(state, torch.Tensor):
+        return function(state)
+    if isinstance(state, Mapping):
+        return {key: _map_state(function, value) for key, value in state.items()}
+    if isinstance(state, tuple):
+        return tuple(_map_state(function, item) for item in state)
+    raise _wrong_layout(state)
+
+
+def _map_states(function: Callable[[list[Any]], Any], states: Sequence[Any]) -> Any:
+    """Apply ``function`` to the tensors at each leaf across same-shaped states."""
+    first: Any = states[0]
+    if isinstance(first, torch.Tensor):
+        return function(list(states))
+    if isinstance(first, Mapping):
+        return {key: _map_states(function, [state[key] for state in states]) for key in first}
+    if isinstance(first, tuple):
+        return tuple(
+            _map_states(function, [state[index] for state in states]) for index in range(len(first))
+        )
+    raise _wrong_layout(first)
+
+
+def state_slice(state: State, start: int, stop: int) -> State:
+    """Rows ``start:stop`` of a batched state (tensor, tuple or mapping layout)."""
+    return cast(State, _map_state(lambda tensor: tensor[start:stop], state))
+
+
+def state_stack(states: Sequence[State]) -> State:
+    """Stack a sequence of batched states and merge the new leading dimension into the batch."""
+
+    def flatten(parts: list[torch.Tensor]) -> torch.Tensor:
+        """Stack the parts and merge their batch dimension into the sequence dimension."""
+        return torch.stack(parts).flatten(0, 1)
+
+    return cast(State, _map_states(flatten, list(states)))
+
+
+def state_stack_dim(states: Sequence[State], dim: int) -> Any:
+    """Stack a sequence of batched states along a new dimension ``dim`` (tensor, tuple or mapping)."""
+    return _map_states(lambda parts: torch.stack(parts, dim), list(states))
+
+
+def state_rollout(initial: State, states: Sequence[State]) -> State:
+    """The initial state and a detached imagined trajectory as one batch, time-major."""
+
+    def rollout(parts: list[torch.Tensor]) -> torch.Tensor:
+        """One leaf: the initial tensor, then the detached imagined steps, as one batch."""
+        landed = [item.detach() for item in parts[1:]]
+        return torch.cat((parts[0].unsqueeze(0), torch.stack(landed)), 0).flatten(0, 1)
+
+    return cast(State, _map_states(rollout, [initial, *states]))
 
 
 class StateCodec(Protocol[State]):
@@ -168,10 +252,15 @@ class FloatingBaseCodec:
     DRIFT_NEW_VELOCITY_WEIGHT = 0.625
 
     def __init__(self, num_joints: int, *, structured: bool = False, dt: float = 0.02):
-        """Describe a floating-base robot with ``num_joints`` scalar joints."""
-        if isinstance(num_joints, bool) or not isinstance(num_joints, int) or num_joints <= 0:
+        """Describe a floating-base robot with ``num_joints`` scalar joints.
+
+        ``num_joints=0`` describes a free body (no actuation of its own): the
+        same six-tuple with empty joint tensors, a building block for the object
+        part of a task's own composite codec rather than a task codec by itself.
+        """
+        if isinstance(num_joints, bool) or not isinstance(num_joints, int) or num_joints < 0:
             raise ValueError(
-                f"FloatingBaseCodec num_joints must be a positive int, got {num_joints!r}"
+                f"FloatingBaseCodec num_joints must be a non-negative int, got {num_joints!r}"
             )
         if dt <= 0:
             raise ValueError(f"FloatingBaseCodec dt must be positive, got {dt}")
@@ -360,5 +449,11 @@ __all__ = [
     "StateCodec",
     "flatten_state",
     "invariant_features",
+    "state_batch_size",
+    "state_device",
+    "state_rollout",
+    "state_slice",
+    "state_stack",
+    "state_stack_dim",
     "unflatten_state",
 ]

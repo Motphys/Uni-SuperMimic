@@ -46,11 +46,12 @@ pip install unisupermimic                    # learner：torch 与 UniLab 的环
 pip install "unisupermimic[tensorboard]"     # 再加上参考的训练日志 sink
 ```
 
-任务拥有让自己成为任务的一切，并把它们注入 learner：
+任务只需提供两样东西，其余有才覆盖：
 
-- **状态编解码器**：状态如何展平、取特征、做差分和积分（`FloatingBaseCodec` 覆盖任意浮基机器人；别的布局自带一个）；
-- **MDP 头**：可微的观测、目标、奖励、软终止和 critic 特征，在真实状态和想象状态上同样求值；
-- **环境**：每一步在两个 `info` 键下发布 learner 的记录；actor（策略网络）也可以替换。
+- **状态编解码器**：状态如何展平、取特征、做差分和积分（`FloatingBaseCodec` 覆盖任意浮基机器人，`num_joints=0` 即自由刚体；别的布局自带一个——单个张量、元组或映射均可）；
+- **奖励**：在真实状态和想象状态上同样求值的任务奖励；
+- 两者之外任务具备的 **MDP 头**——观测、目标、软终止、critic 特征、上下文、辅助张量——在 `MdpBase` 里都有默认值；
+- **环境**：每一步在两个 `info` 键下发布 learner 的记录（`s`、`a`、`r`、`s1`、`done`，其余随意）；actor（策略网络）也可以替换。
 
 ```python
 from unisupermimic import FloatingBaseCodec, RunConfig, SuperMimicConfig, SuperMimicLearner, SuperMimicLogger

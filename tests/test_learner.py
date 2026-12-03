@@ -21,6 +21,7 @@ from tests.fakes import (
     STATE_KEY,
     ExamFakeEnv,
     FakeEnv,
+    LinearActor,
     MarginFakeEnv,
     make_config,
     make_exam_config,
@@ -103,7 +104,16 @@ def test_env_records_are_validated_against_the_contract(tmp_path) -> None:
     with pytest.raises(TypeError, match="does not provide the SuperMimic MDP contract"):
         SuperMimicLearner(NoMdp(), make_config(), tmp_path)
     with pytest.raises(TypeError, match="does not provide the SuperMimic actor contract"):
-        SuperMimicLearner(FakeEnv(), make_config(), tmp_path, actor=nn.Linear(3, 2))
+        SuperMimicLearner(FakeEnv(), make_config(), tmp_path, actor=object())
+    # A task's own actor is any module with the actor's forward; the default Muon
+    # optimizer needs hidden Linear layers, so a tiny one goes with Adam.
+    with pytest.raises(ValueError, match="MuonAdam requires at least one hidden Linear"):
+        SuperMimicLearner(FakeEnv(), make_config(), tmp_path, actor=LinearActor())
+    linear = SuperMimicLearner(
+        FakeEnv(), make_config(pi_opt="adam"), tmp_path / "linear", actor=LinearActor()
+    )
+    assert not hasattr(linear.actor, "update_normalizers")
+    linear.collect(2)
 
 
 def test_collect_and_updates_run_on_cpu(tmp_path) -> None:
@@ -704,9 +714,9 @@ def test_exam_done_statistics_count_practice_rows_only(tmp_path) -> None:
     learner.collect(4)  # FakeEnv episodes end at episode step 3
 
     # All 8 rows of the fake env finish together on the third step; only the
-    # 4 practice rows enter the done statistic.
-    assert len(learner.stats["done"]) == 1
-    assert float(learner.stats["done"][0]) == pytest.approx(4.0)
+    # 4 practice rows enter the done statistic (the fake env reports ``term`` on
+    # every step, so the per-step done counts of all four steps are logged).
+    assert [float(value) for value in learner.stats["done"]] == pytest.approx([0.0, 0.0, 4.0, 0.0])
 
 
 def test_exam_starts_flow_into_valid_start_sampling(tmp_path) -> None:

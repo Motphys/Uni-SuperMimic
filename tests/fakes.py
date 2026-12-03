@@ -157,6 +157,18 @@ class FakeMdp(MdpBase):
         return self
 
 
+class LinearActor(torch.nn.Module):
+    """A task's own actor with the bare contract: one Linear layer, no normalizers."""
+
+    def __init__(self, in_features: int = 12, action_dim: int = 2) -> None:
+        super().__init__()
+        self.net = torch.nn.Linear(in_features, action_dim)
+
+    def forward(self, obs_hist: torch.Tensor, goal: torch.Tensor | None) -> torch.Tensor:
+        del goal  # a goal-less actor ignores the goal it is handed
+        return self.net(obs_hist.flatten(-2))
+
+
 @dataclass
 class FakeState:
     obs: dict[str, torch.Tensor]
@@ -312,6 +324,7 @@ def make_exam_config(**overrides) -> SuperMimicConfig:
 
 __all__ = [
     "ExamFakeEnv",
+    "LinearActor",
     "FakeEnv",
     "FakeMdp",
     "FakeState",
