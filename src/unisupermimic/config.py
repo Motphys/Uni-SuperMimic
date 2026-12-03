@@ -23,11 +23,6 @@ class SuperMimicConfig:
     z_dim: int = 32
     wm_hidden: tuple[int, ...] = (2048, 2048, 2048)
     policy_hidden: tuple[int, ...] = (2048, 1024, 512, 256)
-    policy_type: Literal["mlp", "joint"] = "mlp"
-    joint_dim: int = 192
-    joint_heads: int = 4
-    joint_ff_dim: int = 512
-    checkpoint_replay: bool = True
     critic_hidden: tuple[int, ...] = (256, 128)
     wm_window: int = 8
     wm_batches: int = 10
@@ -144,7 +139,6 @@ class SuperMimicConfig:
         """Validate every setting; raise ``ValueError`` on an impossible one."""
         for name, allowed in (
             ("amp", ("none", "bf16")),
-            ("policy_type", ("mlp", "joint")),
             ("pi_opt", ("adam", "muon")),
             ("wm_opt", ("adam", "muon")),
             ("lr_schedule", ("cosine", "constant")),
@@ -153,9 +147,6 @@ class SuperMimicConfig:
             if getattr(self, name) not in allowed:
                 raise ValueError(f"{name} must be one of {allowed}, got {getattr(self, name)!r}")
         positive_ints = (
-            "joint_dim",
-            "joint_heads",
-            "joint_ff_dim",
             "buffer_steps",
             "horizon",
             "z_dim",
@@ -235,10 +226,6 @@ class SuperMimicConfig:
             "z_dim",
             "wm_hidden",
             "policy_hidden",
-            "policy_type",
-            "joint_dim",
-            "joint_heads",
-            "joint_ff_dim",
             "critic_hidden",
             "wm_window",
             "horizon",

@@ -15,14 +15,14 @@ from unilab.utils.sim2sim import (
     policy_load_dim_guard,
 )
 
-from unisupermimic import SuperMimicConfig
+from unisupermimic.joint_attention import JointAttentionConfig
 
 # Fields of this task's contract that must match across backends on top of
 # UniLab's: the command term's settings that size the policy I/O and select the
 # codec, and every learner setting that changes a network shape (the ``algo.*``
 # keys of the task config).
 SUPERMIMIC_DENYLIST = [
-    *(f"algo.{name}" for name in SuperMimicConfig.shape_fields()),
+    *(f"algo.{name}" for name in JointAttentionConfig.shape_fields()),
     "env.commands.motion.goal_frames",
     "env.commands.motion.history_length",
     "env.commands.motion.wm_structured",
@@ -54,7 +54,7 @@ RESTORE_FIELDS = (
     "env.commands.motion.goal_frames",
     "env.commands.motion.history_length",
     "env.commands.motion.wm_structured",
-    *(f"algo.{name}" for name in SuperMimicConfig.shape_fields()),
+    *(f"algo.{name}" for name in JointAttentionConfig.shape_fields()),
 )
 
 

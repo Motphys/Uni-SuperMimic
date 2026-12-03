@@ -45,6 +45,7 @@ from unisupermimic.contracts import (
 )
 from unisupermimic.contracts.codec import StateCodec
 from unisupermimic.inference import ObservationHistory
+from unisupermimic.joint_attention import JointAttentionConfig
 from unisupermimic.models.networks import Critic, JointTokenPolicy, Policy, WorldModel, run_mlp
 from unisupermimic.models.optim import MuonAdam
 from unisupermimic.training.graphs import (
@@ -384,7 +385,7 @@ class SuperMimicLearner:
             amp_dtype=config.amp_dtype,
             no_sync=config.no_sync,
         ).to(self.device)
-        if actor is None and config.policy_type == "joint":
+        if actor is None and isinstance(config, JointAttentionConfig):
             goal_frames = getattr(self.mdp, "goal_frames", None)
             if goal_frames is None:
                 raise ValueError("JointTokenPolicy needs a task MDP with goal_frames")
@@ -1609,7 +1610,7 @@ class SuperMimicLearner:
             "ema_updates": self._ema_updates,
             "saved_at": time.strftime("%Y-%m-%d %H:%M:%S"),
         }
-        if optimizers:
+        if optimizers and isinstance(self.config, JointAttentionConfig):
             state["rng_state"] = _capture_rng_state()
             if self.pi_avg is not None:
                 state["pi_avg_n_averaged"] = self.pi_avg.n_averaged
@@ -1621,6 +1622,7 @@ class SuperMimicLearner:
                     "size": self.buffer.size,
                     "data": {k: v[: self.buffer.size].cpu() for k, v in self.buffer.data.items()},
                 }
+        if optimizers:
             state["optimizers"] = {
                 "world_model": self.opt_wm.state_dict(),
                 "policy": self.opt_pi.state_dict(),
@@ -1643,7 +1645,8 @@ class SuperMimicLearner:
         if "optimizers" not in state:
             raise ValueError("resuming needs a checkpoint saved with its optimizer state")
         config = state["config"]
-        if config.get("policy_type", "mlp") != self.config.policy_type:
+        policy_type = "joint" if isinstance(self.config, JointAttentionConfig) else "mlp"
+        if config.get("policy_type", "mlp") != policy_type:
             raise ValueError("Cannot resume with a different algo.policy_type")
         if "rng_state" in state:
             for name, expected in asdict(self.config).items():
@@ -1712,10 +1715,8 @@ class SuperMimicLearner:
             for key, value in replay["data"].items():
                 self.buffer.data[key][: replay["size"]].copy_(value)
             self.buffer.size, self.buffer.ptr = replay["size"], replay["ptr"]
-        if self.pi_avg is not None:
-            self.pi_avg.n_averaged.copy_(
-                torch.as_tensor(state.get("pi_avg_n_averaged", self._ema_updates))
-            )
+        if self.pi_avg is not None and "pi_avg_n_averaged" in state:
+            self.pi_avg.n_averaged.copy_(state["pi_avg_n_averaged"])
         if "rng_state" in state:
             _restore_rng_state(state["rng_state"])
 
@@ -1730,7 +1731,8 @@ class SuperMimicLearner:
 
     def load(self, path: str | Path) -> None:
         """Restore a full training state from a checkpoint written by :meth:`save`."""
-        self.load_state_dict(torch.load(path, map_location="cpu", weights_only=True))
+        device = "cpu" if isinstance(self.config, JointAttentionConfig) else self.device
+        self.load_state_dict(torch.load(path, map_location=device, weights_only=True))
 
     @staticmethod
     def _mean(values: Sequence[torch.Tensor | float]) -> float:

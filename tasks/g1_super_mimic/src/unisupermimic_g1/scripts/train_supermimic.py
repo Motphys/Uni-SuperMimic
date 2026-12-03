@@ -26,6 +26,7 @@ from unilab.utils.checkpoint import get_latest_run, normalize_checkpoint_value
 from unilab.utils.device import get_default_device
 
 from unisupermimic import RunConfig, SuperMimicConfig, SuperMimicLearner, SuperMimicLogger
+from unisupermimic.joint_attention import JointAttentionConfig
 from unisupermimic_g1.sim2sim import extract_contract_snapshot
 from unisupermimic_g1.tasks.g1_super_mimic.motion import compact_motion_clip_count
 
@@ -56,8 +57,14 @@ def build_learner_config(cfg: DictConfig) -> SuperMimicConfig:
     raw = OmegaConf.to_container(cfg.algo, resolve=True)
     if not isinstance(raw, dict):
         raise TypeError("cfg.algo must resolve to a mapping")
-    names: set[str] = {field.name for field in fields(SuperMimicConfig)}
-    unknown = sorted(str(key) for key in set(raw) - names - APP_ALGO_KEYS)
+    policy_type = raw.pop("policy_type", "mlp")
+    if policy_type not in ("mlp", "joint"):
+        raise ValueError(f"Unknown algo.policy_type: {policy_type!r}")
+    config_class = JointAttentionConfig if policy_type == "joint" else SuperMimicConfig
+    names = {field.name for field in fields(config_class)}
+    # A Joint Attention recipe can select MLP while retaining its inactive actor settings.
+    known = {field.name for field in fields(JointAttentionConfig)}
+    unknown = sorted(str(key) for key in set(raw) - known - APP_ALGO_KEYS)
     if unknown:
         raise ValueError(
             f"Unknown algo keys {unknown}; see SuperMimicConfig and {sorted(APP_ALGO_KEYS)}"
@@ -66,7 +73,7 @@ def build_learner_config(cfg: DictConfig) -> SuperMimicConfig:
     for name in HIDDEN_WIDTH_FIELDS:
         if values.get(name) is not None:
             values[name] = tuple(values[name])
-    return SuperMimicConfig(**values)
+    return config_class(**values)
 
 
 def build_run_config(cfg: DictConfig) -> RunConfig:
