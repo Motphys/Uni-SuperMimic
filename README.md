@@ -136,6 +136,21 @@ host-bridge backend (`task=g1_super_mimic/mujoco`). `make sync-rocm` swaps
 switch back. Maintainers regenerate the ROCm lockfile after dependency changes
 with `make lock-rocm`.
 
+The learner's CUDA-graph replay is on by default on ROCm as well (the `algo.*`
+switches follow any CUDA device). It runs with three provisions for the ROCm 7.2
+runtime in `unisupermimic.training.graphs`: a graph is captured on the stream
+its warm-up ran on (the ROCm BLAS libraries allocate their per-stream workspaces
+lazily, and the backward's GEMMs, on autograd's thread, would otherwise allocate
+inside the capture), a graph is never relaunched while its previous replay is in
+flight, and a graph above `ROCM_GRAPH_NODE_BUDGET` (16384 nodes; the largest of
+the default recipe, the policy gradient step, has about 14k) stays eager with a
+warning. Before this, the learner ran eagerly on ROCm and every phase of an
+iteration waited on the host. On one MI300X with the default recipe and the
+physics on the host CPU, the learner phase is GPU-bound now and the steady-state
+throughput goes from about 2.7 to 4.7 it/s (MuJoCo) and from 2.3
+to 3.7 it/s (Motrix); what remains is the host work of the
+CPU-physics `env.step` on that machine.
+
 ### Prepare Assets and Choose a Dataset
 
 Both training modes use the same G1 robot model, but **you only need to download the dataset you plan to train on**. LAFAN1 and BONES-SEED are independent choices; downloading one does not require downloading the other.
@@ -312,7 +327,7 @@ By default, the reference root XY is aligned with the policy to highlight whole-
 
 Previous result tables and ablations (LAFAN1, the 12000-iteration BONES-SEED run, EMA/no-sync, Muon, and the pre-graph default recipe) are archived in [docs/results_history.md](docs/results_history.md).
 
-The default recipe trains with unilab 1.6.4's fixed-shape autoreset chain enabled through the single `env.autoreset_cuda_graph` switch: masked autoreset, persistent step buffers, deferred finite validation, and reset-segment CUDA graph capture on top of the task-side fixed-address state-publication carriers. Deterministic evaluation keeps the selected-row reset lifecycle, so the evaluation contract is unchanged. On NVIDIA CUDA the learner also replays its fixed-shape work from CUDA graphs, on by default: the critic loop and the world-model and policy gradient steps (`algo.critic_update`, `algo.wm_graph`, `algo.policy_graph`), their optimizer steps (`algo.optimizer_graph`), and the learner's own work around each `env.step` of a collect step (`algo.collect_graph`). Each replay is bit-identical to the eager computation, and each switch takes the eager path on other devices.
+The default recipe trains with unilab 1.6.4's fixed-shape autoreset chain enabled through the single `env.autoreset_cuda_graph` switch: masked autoreset, persistent step buffers, deferred finite validation, and reset-segment CUDA graph capture on top of the task-side fixed-address state-publication carriers. Deterministic evaluation keeps the selected-row reset lifecycle, so the evaluation contract is unchanged. On a CUDA device (NVIDIA CUDA or ROCm) the learner also replays its fixed-shape work from CUDA graphs, on by default: the critic loop and the world-model and policy gradient steps (`algo.critic_update`, `algo.wm_graph`, `algo.policy_graph`), their optimizer steps (`algo.optimizer_graph`), and the learner's own work around each `env.step` of a collect step (`algo.collect_graph`). Each replay is bit-identical to the eager computation, and each switch takes the eager path on other devices.
 
 Three seeds per GPU (mjwarp, 4096 environments, one RTX 4090 or one RTX 5090 per seed, the complete 129,487-clip library); deterministic full-library evaluation with 16,384 environments from frame zero without noise. A failed clip is one whose rollout hard-terminates (falls) before the clip ends — the SuperMimic-family protocol. Reported numbers are the mean of the three seeds. Training time is the learner wall time of the 8,000 iterations with one-off compilation removed: the first-iteration `torch.compile` stall (5–12 s in these runs, depending on the compile cache) is subtracted, so the number does not depend on the cache state.
 
@@ -325,14 +340,16 @@ Steady-state learner throughput is ~8.8 it/s on one RTX 4090 and ~9.7 it/s on on
 
 ![Training curves, per-iteration mean of 3 seeds, RTX 4090 vs RTX 5090](docs/assets/graph8k_curves.png)
 
-The same default recipe also runs with the physics on the host CPU: `task=g1_super_mimic/mujoco` and `task=g1_super_mimic/motrix` step the 4096 environments with MuJoCo or Motrix on the CPU while the environment tensors and the learner stay on the GPU, so the learner-side CUDA graphs above remain on. Single seed on one RTX 4090 with a Ryzen 9 9950X host; same evaluation and time convention as above:
+The same default recipe also runs with the physics on the host CPU: `task=g1_super_mimic/mujoco` and `task=g1_super_mimic/motrix` step the 4096 environments with MuJoCo or Motrix on the CPU while the environment tensors and the learner stay on the GPU, so the learner-side CUDA graphs above remain on. Single seed on one RTX 4090 with a Ryzen 9 9950X host, and on one MI300X (ROCm) with a Xeon 8568Y+ host; same evaluation and time convention as above:
 
 | default recipe (8000 iterations) | physics | GPU | norm return | frame-weighted | failed clips | success rate | training time (compile excluded) |
 |---|---|---|---:|---:|---:|---:|---:|
 | `task=g1_super_mimic/mujoco` | MuJoCo (CPU) | 1× RTX 4090 | **0.9314** | **0.9271** | **195** | **99.85%** | **24.7 min** |
+| `task=g1_super_mimic/mujoco` | MuJoCo (CPU) | 1× MI300X | **0.9307** | **0.9263** | **209** | **99.84%** | **28.5 min** |
 | `task=g1_super_mimic/motrix` | Motrix (CPU) | 1× RTX 4090 | **0.9303** | **0.9260** | **266** | **99.79%** | **23.4 min** |
+| `task=g1_super_mimic/motrix` | Motrix (CPU) | 1× MI300X | **0.9321** | **0.9278** | **255** | **99.80%** | **36.0 min** |
 
-Steady-state throughput is ~5.4 it/s (MuJoCo) and ~5.7 it/s (Motrix), with the GPU busy about half of the time. The comparison figure above also lists earlier single-seed runs of both backends on MI300X (Xeon 8568Y+ host) and M5 Ultra, measured on main before #72 and #74.
+Steady-state throughput is ~5.4 it/s (MuJoCo) and ~5.7 it/s (Motrix) on the RTX 4090, with the GPU busy about half of the time, and ~4.7 and ~3.7 it/s on the MI300X (the ROCm notes in the Installation section say what limits that host). The comparison figure above also lists single-seed runs of both backends on M5 Ultra, measured on main before #72 and #74.
 
 ## Tests
 

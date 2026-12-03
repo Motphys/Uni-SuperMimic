@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import warnings
 from dataclasses import replace
+from types import SimpleNamespace
 
 import pytest
 import torch
 
+import unisupermimic.training.graphs as graphs
 from tests.fakes import (
     STATE_KEY,
     TRANSITION_KEY,
@@ -35,7 +37,7 @@ def test_launch_overhead_switches_require_cuda_graphs(tmp_path) -> None:
             make_learner(FakeEnv(), _eager(**{switch: True}), tmp_path / switch)
     with pytest.raises(ValueError, match="inductor_cpp_wrapper=True requires a CUDA device"):
         make_learner(FakeEnv(), _eager(inductor_cpp_wrapper=True), tmp_path / "cpp")
-    # ``auto`` (the default) keeps the eager path off NVIDIA CUDA: nothing is captured.
+    # ``auto`` (the default) keeps the eager path off a CUDA device: nothing is captured.
     learner = make_learner(FakeEnv(), _eager(), tmp_path / "auto")
     assert learner._wm_graph is None
     assert learner._pi_graph is None
@@ -667,3 +669,125 @@ def test_collect_graph_replay_never_synchronizes(tmp_path) -> None:
             graph._collect_post_graph.step(graph._post_step_body, keys)
         finally:
             torch.cuda.set_sync_debug_mode(0)
+
+
+# --- ROCm runtime workarounds ------------------------------------------------------------------
+# ``is_rocm`` is faked here so that the ROCm paths run on whatever CUDA device the tests
+# have: the workarounds are harmless on NVIDIA CUDA, which exercises them as well.
+
+
+class _RecordingEvent:
+    """A ``torch.cuda.Event`` that counts its calls."""
+
+    def __init__(self) -> None:
+        self.synchronized = 0
+        self.recorded = 0
+
+    def synchronize(self) -> None:
+        self.synchronized += 1
+
+    def record(self) -> None:
+        self.recorded += 1
+
+
+class _RecordingGraph:
+    """A captured graph that counts its launches."""
+
+    def __init__(self) -> None:
+        self.replays = 0
+
+    def replay(self) -> None:
+        self.replays += 1
+
+
+def test_capture_stream_is_the_warmup_stream_on_rocm_only(monkeypatch) -> None:
+    warmup = object()
+    monkeypatch.setattr(graphs, "is_rocm", lambda: True)
+    assert graphs.capture_stream(warmup) is warmup  # type: ignore[arg-type]
+    monkeypatch.setattr(graphs, "is_rocm", lambda: False)
+    assert graphs.capture_stream(warmup) is None
+
+
+def test_replay_guard_waits_for_the_previous_launch_on_rocm(monkeypatch) -> None:
+    monkeypatch.setattr(graphs, "is_rocm", lambda: True)
+    monkeypatch.setattr(torch.cuda, "Event", _RecordingEvent)
+    graph = _RecordingGraph()
+    guard = graphs.ReplayGuard()
+    guard.replay(graph)  # the first launch has nothing to wait for
+    event = guard._event
+    assert graph.replays == 1 and event.synchronized == 0 and event.recorded == 1
+    guard.replay(graph)  # the second waits for the first, then re-records the same event
+    assert graph.replays == 2 and event.synchronized == 1 and event.recorded == 2
+    assert guard._event is event
+    guard.reset()  # a dropped graph: its pending launch is not waited for any more
+    guard.replay(graph)
+    assert graph.replays == 3 and guard._event is not event
+
+
+def test_replay_guard_is_a_plain_replay_elsewhere(monkeypatch) -> None:
+    monkeypatch.setattr(graphs, "is_rocm", lambda: False)
+    graph = _RecordingGraph()
+    guard = graphs.ReplayGuard()
+    guard.replay(graph)
+    guard.replay(graph)
+    assert graph.replays == 2
+    assert guard._event is None
+
+
+def test_over_rocm_node_budget_decides_from_the_kept_graph(monkeypatch) -> None:
+    graph = SimpleNamespace(raw_cuda_graph=lambda: 123)
+    monkeypatch.setattr(graphs, "is_rocm", lambda: False)
+    assert graphs.over_rocm_node_budget(graph) is False  # not asked anywhere else
+    monkeypatch.setattr(graphs, "is_rocm", lambda: True)
+    counts = iter((None, graphs.ROCM_GRAPH_NODE_BUDGET, graphs.ROCM_GRAPH_NODE_BUDGET + 1))
+    monkeypatch.setattr(graphs, "rocm_graph_node_count", lambda _graph: next(counts))
+    assert graphs.over_rocm_node_budget(graph) is False  # the runtime does not tell
+    assert graphs.over_rocm_node_budget(graph) is False  # exactly at the budget
+    with pytest.warns(UserWarning, match="exceeds the ROCm budget"):
+        assert graphs.over_rocm_node_budget(graph) is True
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="requires CUDA")
+def test_captured_update_stays_eager_over_the_rocm_node_budget(monkeypatch) -> None:
+    # With the size check faked over the budget, the capture is dropped and every call runs
+    # the body: the results and the generator are those of the plain eager sequence.
+    def body(inputs: dict) -> torch.Tensor:
+        return inputs["x"] + torch.rand_like(inputs["x"])
+
+    monkeypatch.setattr(graphs, "is_rocm", lambda: True)
+    monkeypatch.setattr(graphs, "rocm_graph_node_count", lambda _graph: 10**6)
+    captured = CapturedUpdate(warmup=1)
+    inputs = {"x": torch.zeros(4096, device="cuda")}
+
+    state = torch.cuda.get_rng_state()
+    with pytest.warns(UserWarning, match="exceeds the ROCm budget"):
+        # warm-up, refused capture, eager
+        outputs = [captured.step(body, inputs).clone() for _ in range(3)]
+    after = torch.cuda.get_rng_state()
+    assert captured.replaying is False
+    assert captured._refused is True
+
+    torch.cuda.set_rng_state(state)
+    reference = [body(inputs).clone() for _ in range(3)]
+    for value, expected in zip(outputs, reference, strict=True):
+        torch.testing.assert_close(value, expected, rtol=0, atol=0)
+    assert torch.equal(after, torch.cuda.get_rng_state())
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="requires CUDA")
+def test_captured_update_retries_the_capture_after_a_reset(monkeypatch) -> None:
+    def body(inputs: dict) -> torch.Tensor:
+        return inputs["x"] * 2
+
+    monkeypatch.setattr(graphs, "is_rocm", lambda: True)
+    monkeypatch.setattr(graphs, "rocm_graph_node_count", lambda _graph: 10**6)
+    captured = CapturedUpdate(warmup=1)
+    inputs = {"x": torch.ones(8, device="cuda")}
+    captured.step(body, inputs)
+    with pytest.warns(UserWarning, match="exceeds the ROCm budget"):
+        captured.step(body, inputs)
+    captured.step(body, inputs)  # eager for good: no second warning
+    captured.reset()
+    captured.step(body, inputs)
+    with pytest.warns(UserWarning, match="exceeds the ROCm budget"):
+        captured.step(body, inputs)

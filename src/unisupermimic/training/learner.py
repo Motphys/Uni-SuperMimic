@@ -47,7 +47,11 @@ from unisupermimic.models.networks import Critic, Policy, WorldModel, run_mlp
 from unisupermimic.models.optim import MuonAdam
 from unisupermimic.training.graphs import (
     CapturedUpdate,
+    ReplayGuard,
+    capture_stream,
     cumprod_without_host_sync,
+    is_rocm,
+    over_rocm_node_budget,
     snapshot_tensors,
 )
 from unisupermimic.training.replay import ReplayBuffer
@@ -243,12 +247,11 @@ class SuperMimicLearner:
         # the learner works on its own MDP copy and bridges tensors at the env
         # boundary. On CUDA/ROCm the devices always match and nothing changes.
         self._bridged = self.device != self.env_device
-        # Explicit CUDA graphs only exist on NVIDIA CUDA (not on ROCm's HIP). The
-        # launch-overhead switches default to ``None`` / ``"auto"`` and follow this;
-        # an explicit request on any other device is a configuration error.
-        self._cuda_graphs = (
-            self.device.type == "cuda" and getattr(torch.version, "hip", None) is None
-        )
+        # Explicit CUDA graphs need a CUDA device; on ROCm they run with the runtime
+        # workarounds of ``unisupermimic.training.graphs``. The launch-overhead switches
+        # default to ``None`` / ``"auto"`` and follow this; an explicit request on any other
+        # device is a configuration error.
+        self._cuda_graphs: bool = self.device.type == "cuda"
 
         def follow_device(requested: bool | None, name: str) -> bool:
             """Resolve a tri-state graph switch against the device."""
@@ -257,13 +260,14 @@ class SuperMimicLearner:
             if requested and not self._cuda_graphs:
                 raise ValueError(
                     f"SuperMimicConfig.{name}=True requires a CUDA-graph capable device "
-                    f"(NVIDIA CUDA), got {self.device}"
+                    f"(NVIDIA CUDA or ROCm), got {self.device}"
                 )
             return requested
 
         if config.critic_update == "graph" and not self._cuda_graphs:
             raise ValueError(
-                "SuperMimicConfig.critic_update='graph' requires an NVIDIA CUDA device, "
+                "SuperMimicConfig.critic_update='graph' requires a CUDA device "
+                "(NVIDIA CUDA or ROCm), "
                 f"got {self.device}"
             )
         self._wm_graph_enabled = follow_device(config.wm_graph, "wm_graph")
@@ -278,7 +282,7 @@ class SuperMimicLearner:
         ):
             raise ValueError(
                 "SuperMimicConfig.optimizer_graph=True requires wm_opt='muon' and "
-                "pi_opt='muon', wm_graph and policy_graph on NVIDIA CUDA, and no_sync"
+                "pi_opt='muon', wm_graph and policy_graph on a CUDA device, and no_sync"
             )
         self._wm_step_graph_enabled = (
             self._opt_graph_enabled and self._wm_graph_enabled and config.wm_opt == "muon"
@@ -290,8 +294,8 @@ class SuperMimicLearner:
             and config.no_sync
         )
         # The device-side statistics run on any device (host bridges move the transition to
-        # the learner device first); ``auto`` follows NVIDIA CUDA, where the per-step sync
-        # they remove actually stalls the host.
+        # the learner device first); ``auto`` follows the CUDA graphs, since the per-step sync
+        # they remove is what stalls the host on a GPU fast enough to matter.
         self._stats_on_device = (
             self._cuda_graphs if config.stats_on_device is None else config.stats_on_device
         )
@@ -300,8 +304,9 @@ class SuperMimicLearner:
             self._bridged or not config.no_sync or not self._stats_on_device
         ):
             raise ValueError(
-                "SuperMimicConfig.collect_graph=True requires the env on the learner's NVIDIA "
-                "CUDA device, no_sync and the device-side statistics (stats_on_device)"
+                "SuperMimicConfig.collect_graph=True requires the env on the learner's CUDA "
+                "device (NVIDIA CUDA or ROCm), no_sync and the device-side statistics "
+                "(stats_on_device)"
             )
         if config.inductor_cpp_wrapper and self.device.type != "cuda":
             raise ValueError(
@@ -406,13 +411,15 @@ class SuperMimicLearner:
             )
         self._critic_params = list(self.critic.parameters())
         self._critic_buffers = list(self.critic.buffers())
-        # CUDA graphs only exist on NVIDIA CUDA; anywhere else ``auto`` / ``graph`` resolve to
-        # the eager loop (``graph`` off CUDA is rejected above), so the training semantics are
-        # the same on every device.
+        # Anywhere but a CUDA device ``auto`` / ``graph`` resolve to the eager loop (``graph``
+        # off CUDA is rejected above), so the training semantics are the same on every device.
         self._critic_graph_enabled = (
             config.critic_update in ("auto", "graph") and not config.no_critic and self._cuda_graphs
         )
         self._critic_graph_state: _CriticGraph | None = None
+        self._critic_replay = ReplayGuard()
+        # The captured critic loop was over ROCm's node budget: it runs eagerly from now on.
+        self._critic_graph_refused = False
         if self._critic_graph_enabled:
             # A captured graph freezes every Python float it reads, but ``train()`` re-binds
             # a float lr on the param group each iteration (cosine decay). The capturable
@@ -543,6 +550,8 @@ class SuperMimicLearner:
         if self._critic_graph_state is not None:
             self._critic_graph_state.graph.reset()
             self._critic_graph_state = None
+        self._critic_graph_refused = False
+        self._critic_replay.reset()
 
     def _compile(self, function: F) -> F:
         """``torch.compile`` a helper unless compilation is off (AOT-only on MPS)."""
@@ -1367,16 +1376,27 @@ class SuperMimicLearner:
                 self.opt_v.step()
         return value_loss.detach()
 
+    def _critic_train_eagerly(
+        self, flat_input: torch.Tensor, flat_targets: torch.Tensor, permutations: torch.Tensor
+    ) -> torch.Tensor:
+        """The captured loop, stepped from Python: for a graph over ROCm's node budget.
+
+        The optimizer stays the capturable one (its learning rate is the device tensor
+        ``_sync_critic_lr`` refreshes), and the gradients were allocated before the capture
+        that was refused, so the loop runs as it would have been recorded.
+        """
+        return self._critic_train_captured(flat_input, flat_targets, permutations)
+
     def _capture_critic_graph(
         self, flat_input: torch.Tensor, flat_targets: torch.Tensor, permutations: torch.Tensor
-    ) -> _CriticGraph:
+    ) -> _CriticGraph | None:
         """Warm up on a side stream, then capture the whole loop into one CUDA graph.
 
         Warm-up steps execute for real (they create cuBLAS workspaces and the lazily
         allocated Adam state), so the critic parameters, its normalizer buffers, and the
         optimizer state are snapshotted first and restored in place afterwards; state the
         warm-up created is reset to the zeros a fresh Adam starts from. Nothing here touches
-        the RNG.
+        the RNG. Returns ``None`` when the graph is over ROCm's node budget.
         """
         params, buffers = self._critic_params, self._critic_buffers
         for parameter in params:
@@ -1394,7 +1414,7 @@ class SuperMimicLearner:
                 tuple(flat_targets.shape),
                 tuple(permutations.shape),
             ),
-            graph=torch.cuda.CUDAGraph(),
+            graph=torch.cuda.CUDAGraph(keep_graph=is_rocm()),  # kept for the ROCm size check
             input=flat_input.clone(),
             targets=flat_targets.clone(),
             permutations=permutations.clone(),
@@ -1410,7 +1430,7 @@ class SuperMimicLearner:
                         state.input, state.targets, state.permutations
                     )
             torch.cuda.current_stream().wait_stream(stream)
-            with torch.cuda.graph(state.graph):
+            with torch.cuda.graph(state.graph, stream=capture_stream(stream)):
                 state.loss = self._critic_train_captured(
                     state.input, state.targets, state.permutations
                 )
@@ -1424,6 +1444,9 @@ class SuperMimicLearner:
                             value.copy_(snapshot[name])
                         else:
                             value.zero_()
+        if over_rocm_node_budget(state.graph):
+            state.graph.reset()
+            return None
         state.tensors = self._critic_graph_tensors()
         return state
 
@@ -1453,6 +1476,8 @@ class SuperMimicLearner:
         self._sync_critic_lr()
         tensors = self._critic_graph_tensors()
         state = self._critic_graph_state
+        if state is None and self._critic_graph_refused:
+            return self._critic_train_eagerly(flat_input, flat_targets, permutations)
         if (
             state is None
             or state.key != key
@@ -1462,10 +1487,13 @@ class SuperMimicLearner:
             state = self._critic_graph_state = self._capture_critic_graph(
                 flat_input, flat_targets, permutations
             )
+            if state is None:
+                self._critic_graph_refused = True
+                return self._critic_train_eagerly(flat_input, flat_targets, permutations)
         state.input.copy_(flat_input)
         state.targets.copy_(flat_targets)
         state.permutations.copy_(permutations)
-        state.graph.replay()
+        self._critic_replay.replay(state.graph)
         # Every replay rewrites this buffer, while ``train()`` keeps the loss until the next
         # log point: hand out a private copy.
         return state.loss.clone()

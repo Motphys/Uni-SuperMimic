@@ -33,6 +33,8 @@ UniSuperMimic 遵循[语义化版本](https://semver.org/)。每项用户可见�
 - `LICENSE` names the copyright holder (Copyright 2026 Motphys). The `NOTICE` file is gone: the License section of the README carries the attribution it held, and the distributions ship `LICENSE` and `LICENSES/` (the licenses of the adapted code).
   `LICENSE` 写明版权方（Copyright 2026 Motphys）。`NOTICE` 文件移除：README 的 License 一节承载其署名信息，发行包携带 `LICENSE` 与 `LICENSES/`（改编代码的许可）。
 
+- The learner's CUDA-graph replay is on by default on ROCm too (`None` / `auto` follow any CUDA device), with three provisions for the ROCm 7.2 runtime in `unisupermimic.training.graphs`: a graph is captured on the stream its warm-up ran on (the ROCm BLAS libraries allocate their per-stream workspaces lazily with `hipMalloc`, and the backward's GEMMs, on autograd's thread, would otherwise allocate inside the capture: `hipErrorStreamCaptureUnsupported`, or a hang with hipBLASLt); a graph is never relaunched while its previous replay is in flight (`hipGraphLaunch` then hits a use-after-free in the runtime's `InterceptQueue`, a SIGSEGV); and a graph above `ROCM_GRAPH_NODE_BUDGET` (16384 nodes; the default recipe's largest, the policy gradient step, has about 14k) stays eager with a warning, since the runtime crashes on replaying graphs of about 20k nodes. On one MI300X with the default recipe and the physics on the host CPU, this takes the steady-state throughput from about 2.7 to 4.7 it/s (MuJoCo; the 8,000 iterations in 28.5 min instead of 49.9) and from 2.3 to 3.7 it/s (Motrix; 36.0 min instead of 57.6); NVIDIA CUDA runs the same code as before.
+  learner 的 CUDA 图重放现在在 ROCm 上也默认开启（`None` / `auto` 跟随任意 CUDA 设备），并在 `unisupermimic.training.graphs` 里对 ROCm 7.2 运行时做了三项处理：图在热身所用的流上捕获（ROCm 的 BLAS 库用 `hipMalloc` 惰性分配按流的工作区，反向的 GEMM 在 autograd 线程上执行，否则会在捕获中分配：`hipErrorStreamCaptureUnsupported`，hipBLASLt 下则挂死）；一张图上一次回放未完成时不再重新发射（否则 `hipGraphLaunch` 会触发运行时 `InterceptQueue` 的 use-after-free，进程 SIGSEGV）；超过 `ROCM_GRAPH_NODE_BUDGET`（16384 节点；默认配方最大的 policy 梯度图约 1.4 万节点）的图回退为 eager 并告警，因为运行时回放约 2 万节点以上的图会崩溃。在一张 MI300X 上用默认配方、物理在主机 CPU 上跑，稳态吞吐从约 2.7 提升到 4.7 it/s（MuJoCo；8000 轮从 49.9 分钟缩短到 28.5 分钟）、从 2.3 提升到 3.7 it/s（Motrix；8000 轮从 57.6 分钟缩短到 36.0 分钟）；NVIDIA CUDA 上的代码路径不变。
 ### Removed / 移除
 
 - `tools/bench_direct_collect.py`, the prototype of the manager-versus-direct collect experiment (its conclusion is in the performance campaign notes; it no longer ran against the current environment).
@@ -44,5 +46,7 @@ UniSuperMimic 遵循[语义化版本](https://semver.org/)。每项用户可见�
   `make check` 通过：ruff format、mypy 与 pyright 在库和应用上均为零错误。
 - `make sync-rocm` keeps the parked default profile when repeated and `make lock-rocm` restores the default profile when the resolve fails.
   `make sync-rocm` 重复执行时保留已寄存的默认 profile，`make lock-rocm` 在解析失败时也恢复默认 profile。
+- `tests/test_package.py` accepts the ROCm dependency profile, whose direct requirements add torch's ROCm triton; the library tests pass under `make sync-rocm` too.
+  `tests/test_package.py` 接受 ROCm 依赖 profile（其直接依赖多出 torch 的 ROCm triton）；`make sync-rocm` 下库测试也通过。
 - `unisupermimic-eval` exits cleanly. It printed its result and then crashed in `env.close()` (UniLab's termination manager zeroes a buffer that the inference-mode rollout had allocated).
   `unisupermimic-eval` 正常退出。此前它打印结果后在 `env.close()` 里崩溃（UniLab 的 termination manager 去清零一个由 inference-mode 的 rollout 分配的缓冲区）。

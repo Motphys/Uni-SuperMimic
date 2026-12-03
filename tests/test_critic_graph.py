@@ -7,6 +7,7 @@ from dataclasses import replace
 import pytest
 import torch
 
+import unisupermimic.training.graphs as graphs
 from tests.fakes import FakeEnv, make_config, make_learner
 from unisupermimic import SuperMimicLearner
 
@@ -60,9 +61,9 @@ def test_invalid_critic_update_is_rejected(tmp_path) -> None:
         _config_for(critic_update="compiled")
 
 
-def test_graph_critic_update_requires_nvidia_cuda(tmp_path) -> None:
+def test_graph_critic_update_requires_cuda(tmp_path) -> None:
     # An explicit ``graph`` is a hard request; only ``auto`` follows the device.
-    with pytest.raises(ValueError, match="critic_update='graph' requires an NVIDIA CUDA"):
+    with pytest.raises(ValueError, match="critic_update='graph' requires a CUDA device"):
         make_learner(FakeEnv(), _config_for(critic_update="graph"), tmp_path)
 
 
@@ -103,6 +104,37 @@ def test_graph_critic_update_matches_eager_with_a_changing_learning_rate(tmp_pat
         # The reported loss is the last minibatch's, as in eager.
         torch.testing.assert_close(losses[1][1], losses[0][1], rtol=0, atol=0)
         _assert_same_critic(eager, graph)
+
+
+@needs_cuda
+def test_critic_graph_over_the_rocm_node_budget_trains_like_eager(tmp_path, monkeypatch) -> None:
+    # On ROCm a loop captured over the runtime's node budget is dropped and stepped from
+    # Python instead (the size check is faked here). It still matches the eager loop bit for
+    # bit, learning rate included, and only the first call tries to capture.
+    monkeypatch.setattr(graphs, "is_rocm", lambda: True)
+    monkeypatch.setattr(graphs, "rocm_graph_node_count", lambda _graph: 10**6)
+    eager = make_learner(
+        FakeEnv(), _config_for(critic_update="eager"), tmp_path / "eager", device="cuda"
+    )
+    refused = make_learner(FakeEnv(), _config_for(), tmp_path / "refused", device="cuda")
+    assert refused._critic_graph_enabled is True
+    for learner in (eager, refused):
+        learner.collect(3)
+    with pytest.warns(UserWarning, match="exceeds the ROCm budget"):
+        first = _update(refused, 5)  # the capture is refused here: the update runs eagerly
+    assert refused._critic_graph_state is None and refused._critic_graph_refused is True
+    torch.testing.assert_close(first[1], _update(eager, 5)[1], rtol=0, atol=0)
+
+    for iteration, learning_rate in enumerate(LEARNING_RATES):
+        losses, generators = [], []
+        for learner in (eager, refused):
+            _set_lr(learner, learning_rate)
+            losses.append(_update(learner, 1234 + iteration))
+            generators.append(torch.cuda.get_rng_state().clone())
+        torch.testing.assert_close(losses[1][1], losses[0][1], rtol=0, atol=0)
+        _assert_same_critic(eager, refused)
+        # The permutations are drawn exactly as in the eager loop: same stream consumed.
+        assert torch.equal(generators[0], generators[1])
 
 
 @needs_cuda
