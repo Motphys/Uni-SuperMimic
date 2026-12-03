@@ -71,7 +71,10 @@ from unisupermimic.training.sink import IterationReport, LogPeriod, SilentSink, 
 
 def _capture_rng_state() -> dict[str, Any]:
     """Snapshot the host and device generators for a resumable checkpoint."""
-    numpy_state = np.random.get_state()
+    # numpy < 2.5 stubs type the no-argument legacy return as a dict; at runtime it is the tuple.
+    numpy_state = cast(
+        tuple[str, np.typing.NDArray[np.uint32], int, int, float], np.random.get_state()
+    )
     return {
         "python": random.getstate(),
         "numpy": [
