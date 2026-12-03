@@ -22,6 +22,7 @@ UniSuperMimic 由两部分组成，把 [SuperMimic](https://supermimic.github.io
 
 - **大规模 BONES-SEED**：在同一个仓库内完成 129,487 段、4730 万帧动作库的下载、转换、过滤、打包、训练和确定性评估。
 - **图捕获的固定形态 autoreset**：unilab 1.6.4 在 reset 间固定 body-packet 存储并发布调用方所有的 step 输出，reset 段因此以 CUDA 图重放运行——默认 8000 轮 BONES-SEED 配方在**单张 RTX 4090 上约 15 分钟**、**单张 RTX 5090 上约 14 分钟**完成训练，不含一次性编译（每种 GPU 各 3 seeds 均值：全库 norm_return 0.9313 与 0.9300、clip 成功率 99.8%）。
+- **Joint Attention 策略**。G1 支持 MetaCircle AI 的 Joint token policy，通过联合注意力处理未来参考帧和历史观测帧。在单张 RTX 5090 上训练 4,000 轮（seed 0）用时 8.90 分钟，BONES-SEED 全库平均归一化回报为 0.9350。[SuperMimic Speedrun 原仓库](https://github.com/MetaCircleAI/supermimic-speedrun)
 - **单卡高效**：mjwarp、MuJoCo 和 Motrix 三个后端都支持高效单卡工作流；图捕获 autoreset 链与 learner 侧 CUDA 图下，learner 吞吐在单张 RTX 4090 上约 8.8 it/s，在单张 RTX 5090 上约 9.7 it/s。物理改由主机 CPU 仿真时（MuJoCo 或 Motrix，Ryzen 9 9950X），同一配方在**单张 RTX 4090 上仍约 24 分钟**完成训练。
 - **三种仿真后端**：策略和数据集配置不变，可在 mjwarp、MuJoCo、Motrix 之间切换。
 
@@ -236,7 +237,15 @@ CUDA_VISIBLE_DEVICES=0 uv run unisupermimic-train \
 
 带引号的 Hydra 列表里是一个运动库文件，不代表只有一段动作；实际 clip 信息从库中读取。通过 `unisupermimic-train` 续训或评估 BONES-SEED run 时，也要保留这个数据集覆盖参数。
 
-我们的 Joint Attention 策略改编自[MetaCircle AI 的 SuperMimic Speedrun](https://github.com/MetaCircleAI/supermimic-speedrun) 仓库中的 Joint token policy。运行 `uv run unisupermimic-train joint-attention` 即可在 BONES-SEED 上训练。
+### 在 BONES-SEED 上训练 Joint Attention
+
+准备好 G1 资产和紧凑动作库 `data/library/bones_seed_compact.pt` 后，在仓库根目录运行以下命令。
+
+```bash
+CUDA_VISIBLE_DEVICES=0 uv run unisupermimic-train joint-attention
+```
+
+该配置使用 4,096 个 mjwarp 环境，默认训练 8,000 轮，每 2,000 轮保存一个 checkpoint。只跑到第 4,000 轮时，在命令末尾加上 `algo.iterations=4000`。
 
 ### 后端与其他选项
 
@@ -348,6 +357,20 @@ CUDA_VISIBLE_DEVICES=0 MUJOCO_GL=egl uv run unisupermimic-video \
 | `task=g1_super_mimic/motrix` | Motrix（CPU） | 1× MI300X | **0.9321** | **0.9278** | **255** | **99.80%** | **36.0 分钟** |
 
 稳态吞吐在 RTX 4090 上约 5.4 it/s（MuJoCo）和 5.7 it/s（Motrix），GPU 约有一半时间在忙；在 MI300X 上约 4.7 和 3.7 it/s（那台主机的瓶颈见“安装”一节的 ROCm 说明）。上方对比图还列有这两个后端在 M5 Ultra 上的单 seed 结果，测于 #72 和 #74 之前的 main。
+
+### Joint Attention 在 BONES-SEED 上的表现
+
+每组训练的 learner seed 均为 0，每个 checkpoint 都从首帧开始评估全部 129,487 段动作。在 RTX 4090 上训练 8,000 轮后，Joint Attention 的失败段数从 MLP 的 235 段降到 177 段，训练多用约 3 分钟。
+
+| 策略 | GPU | 训练轮数 | 平均归一化回报 | 失败段数 | 训练用时（分钟） |
+|---|---|---:|---:|---:|---:|
+| MLP | RTX 4090 | 8,000 | 0.9300 | 235 | 16.96 |
+| Joint Attention | RTX 4090 | 4,000 | 0.9353 | 319 | 10.23 |
+| Joint Attention | RTX 5090 | 4,000 | 0.9350 | 237 | 8.90 |
+| Joint Attention | RTX 4090 | 8,000 | 0.9453 | 177 | 20.12 |
+| Joint Attention | RTX 5090 | 8,000 | 0.9455 | 180 | 17.46 |
+
+训练用时取 learner 的累计墙钟时间，包含训练循环内的编译开销，评估单独计时。RTX 5090 这次训练复用了此前的编译缓存。
 
 ## 测试
 
