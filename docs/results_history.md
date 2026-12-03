@@ -91,4 +91,15 @@ Measured on main at `5cbbf13` (unilab 1.6.4, after #68–#72 and before the opti
 
 Steady-state learner throughput was ~8.7 it/s.
 
+## CPU-physics backends on MI300X before the ROCm learner graphs (8000 iterations)
+
+Single seed on one MI300X (ROCm, Xeon 8568Y+ host) with the physics on the host CPU, measured at `fce6558` (unilab 1.6.4, before #72 and #74), when the learner's CUDA graphs were off on ROCm and every phase of an iteration ran eagerly. Same evaluation and time convention as above; the README lists the same recipe with the graphs on.
+
+| default recipe (8000 iterations) | norm return | frame-weighted | failed clips | success rate | training time (compile excluded) |
+|---|---:|---:|---:|---:|---:|
+| `task=g1_super_mimic/mujoco` (MuJoCo on the CPU) | 0.9317 | 0.9278 | 229 | 99.82% | 49.9 min |
+| `task=g1_super_mimic/motrix` (Motrix on the CPU) | 0.9311 | 0.9267 | 246 | 99.81% | 57.6 min |
+
+Steady-state throughput was ~2.7 it/s (MuJoCo) and ~2.3 it/s (Motrix).
+
 [`perf/unilab-115-masked-autoreset-compile`]: https://github.com/Motphys/Uni-SuperMimic/pull/61

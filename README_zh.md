@@ -136,6 +136,17 @@ CUDA-only 后端（mjwarp）在 ROCm 上不可用，请使用 MuJoCo host-bridge
 `make sync-default`。维护者在依赖变更后用 `make lock-rocm` 重新生成
 ROCm lockfile。
 
+learner 的 CUDA 图重放在 ROCm 上同样默认开启（`algo.*` 开关跟随任意 CUDA
+设备），并在 `unisupermimic.training.graphs` 里对 ROCm 7.2 运行时做了三项处理：
+图在热身所用的流上捕获（ROCm 的 BLAS 库惰性分配按流的工作区，反向的 GEMM 在
+autograd 线程上执行，否则会在捕获中分配）；一张图上一次回放未完成时不再重新
+发射；超过 `ROCM_GRAPH_NODE_BUDGET`（16384 节点；默认配方最大的 policy 梯度图
+约 1.4 万节点）的图回退为 eager 并告警。此前 learner 在 ROCm 上是纯 eager，
+迭代的每个相位都在等主机。在一张 MI300X 上用默认配方、物理在主机 CPU 上跑，
+learner 相位现在是 GPU 受限，稳态吞吐从约 2.7 提升到 4.7 it/s
+（MuJoCo）、从 2.3 提升到 3.7 it/s（Motrix）；剩下的是这台机器
+上 CPU 物理 `env.step` 的主机开销。
+
 ### 准备资产并选择数据集
 
 两种训练方式使用同一个 G1 机器人模型，但**只需下载你准备用于训练的数据集**。LAFAN1 和 BONES-SEED 是两个独立选项，选择其中一个并不需要下载另一个。
@@ -312,7 +323,7 @@ CUDA_VISIBLE_DEVICES=0 MUJOCO_GL=egl uv run unisupermimic-video \
 
 历史结果表与消融（LAFAN1、12000 轮 BONES-SEED、EMA/no-sync、Muon 以及开图前的默认配方）存档于 [docs/results_history.md](docs/results_history.md)（英文）。
 
-默认配方通过单一开关 `env.autoreset_cuda_graph` 启用 unilab 1.6.4 的固定形态 autoreset 全链：masked autoreset、持久 step 载体、延迟有限值校验，以及叠加在任务侧固定地址状态发布载体之上的 reset 段 CUDA 图捕获。确定性评估保持逐行 reset 生命周期，评估契约不变。在 NVIDIA CUDA 上，learner 自己的固定形态计算同样默认以 CUDA 图重放：critic 循环与 world model、policy 的梯度步（`algo.critic_update`、`algo.wm_graph`、`algo.policy_graph`），它们的优化器步（`algo.optimizer_graph`），以及 collect 每步里 learner 在 `env.step` 前后自己的计算（`algo.collect_graph`）。每次重放都与 eager 计算逐位相同；各开关在其它设备上走 eager 路径。
+默认配方通过单一开关 `env.autoreset_cuda_graph` 启用 unilab 1.6.4 的固定形态 autoreset 全链：masked autoreset、持久 step 载体、延迟有限值校验，以及叠加在任务侧固定地址状态发布载体之上的 reset 段 CUDA 图捕获。确定性评估保持逐行 reset 生命周期，评估契约不变。在 CUDA 设备（NVIDIA CUDA 或 ROCm）上，learner 自己的固定形态计算同样默认以 CUDA 图重放：critic 循环与 world model、policy 的梯度步（`algo.critic_update`、`algo.wm_graph`、`algo.policy_graph`），它们的优化器步（`algo.optimizer_graph`），以及 collect 每步里 learner 在 `env.step` 前后自己的计算（`algo.collect_graph`）。每次重放都与 eager 计算逐位相同；各开关在其它设备上走 eager 路径。
 
 每种 GPU 各三个 seed（mjwarp、4096 环境、每个 seed 一张 RTX 4090 或一张 RTX 5090、完整 129,487 段库）；16,384 环境从首帧起无噪声的确定性全库评估。失败段指回放在片段结束前硬终止（摔倒）——即 SuperMimic 家族协议。以下数字为 3 seeds 均值。训练时间是 8000 轮的 learner 墙钟时间去掉一次性编译：首轮 `torch.compile` 的停顿（这几次 run 中为 5–12 秒，取决于编译缓存）被扣除，因此该数字不受缓存冷热影响。
 
@@ -325,14 +336,16 @@ CUDA_VISIBLE_DEVICES=0 MUJOCO_GL=egl uv run unisupermimic-video \
 
 ![训练曲线（3 seeds 逐迭代均值，RTX 4090 与 RTX 5090）](docs/assets/graph8k_curves.png)
 
-同一默认配方也可以把物理放在主机 CPU 上：`task=g1_super_mimic/mujoco` 和 `task=g1_super_mimic/motrix` 用 CPU 上的 MuJoCo 或 Motrix 推进 4096 个环境，env 张量和 learner 仍在 GPU 上，因此上面的 learner 侧 CUDA 图保持开启。每行为单 seed，一张 RTX 4090、Ryzen 9 9950X 主机；评估方式与时间口径同上：
+同一默认配方也可以把物理放在主机 CPU 上：`task=g1_super_mimic/mujoco` 和 `task=g1_super_mimic/motrix` 用 CPU 上的 MuJoCo 或 Motrix 推进 4096 个环境，env 张量和 learner 仍在 GPU 上，因此上面的 learner 侧 CUDA 图保持开启。每行为单 seed，一张 RTX 4090、Ryzen 9 9950X 主机，或一张 MI300X（ROCm）、Xeon 8568Y+ 主机；评估方式与时间口径同上：
 
 | 默认配方（8000 轮） | 物理 | GPU | norm return | 帧加权 | 失败段 | 成功率 | 训练时间（不含一次性编译） |
 |---|---|---|---:|---:|---:|---:|---:|
 | `task=g1_super_mimic/mujoco` | MuJoCo（CPU） | 1× RTX 4090 | **0.9314** | **0.9271** | **195** | **99.85%** | **24.7 分钟** |
+| `task=g1_super_mimic/mujoco` | MuJoCo（CPU） | 1× MI300X | **0.9307** | **0.9263** | **209** | **99.84%** | **28.5 分钟** |
 | `task=g1_super_mimic/motrix` | Motrix（CPU） | 1× RTX 4090 | **0.9303** | **0.9260** | **266** | **99.79%** | **23.4 分钟** |
+| `task=g1_super_mimic/motrix` | Motrix（CPU） | 1× MI300X | **0.9321** | **0.9278** | **255** | **99.80%** | **36.0 分钟** |
 
-稳态吞吐约 5.4 it/s（MuJoCo）和 5.7 it/s（Motrix），GPU 约有一半时间在忙。上方对比图还列有这两个后端早先在 MI300X（Xeon 8568Y+ 主机）和 M5 Ultra 上的单 seed 结果，测于 #72 和 #74 之前的 main。
+稳态吞吐在 RTX 4090 上约 5.4 it/s（MuJoCo）和 5.7 it/s（Motrix），GPU 约有一半时间在忙；在 MI300X 上约 4.7 和 3.7 it/s（那台主机的瓶颈见“安装”一节的 ROCm 说明）。上方对比图还列有这两个后端在 M5 Ultra 上的单 seed 结果，测于 #72 和 #74 之前的 main。
 
 ## 测试
 
