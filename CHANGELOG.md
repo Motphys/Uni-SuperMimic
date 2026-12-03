@@ -3,6 +3,13 @@
 UniSuperMimic follows [Semantic Versioning](https://semver.org/). Every user-visible change lands under `Unreleased` with an English entry followed by its Chinese translation; release maintainers rename the section at release time.
 UniSuperMimic 遵循[语义化版本](https://semver.org/)。每项用户可见的变更先记录在 `Unreleased` 下（英文在前、中文在后），发版时由维护者改写为版本号。
 
+## Unreleased
+
+### Fixed / 修复
+
+- `SuperMimicLearner.policy_update` hands `critic_features` the auxiliary tensors of the critic's imagined rollout with their per-state shape intact: the start state and the `horizon` imagined steps of every start, time-major like the states they belong to (`((horizon + 1) * pi_batch, *shape)`). It flattened every dimension of that batch, so a task with a non-scalar auxiliary tensor (an observation history, a grid of targets) failed in its critic input with a shape error; a scalar one, like a frame index, happened to survive because both flattenings agree on it. The imagined rewards and terminations were not affected: they already flattened the batch axis only. `tests/test_task_shapes.py` trains a retargeting task whose auxiliary tensors include a `(3, DIM)` observation history, on the CPU and from CUDA graphs.
+  `SuperMimicLearner.policy_update` 交给 `critic_features` 的辅助张量现在是 critic 想象 rollout 里逐状态、保持各自形状的：每个起点的起始状态与 `horizon` 步想象状态，与其所属状态同样按时间优先排列（`((horizon + 1) * pi_batch, *shape)`）。此前这里把该批次的全部维度展平，带非标量辅助张量（观测历史、目标网格）的任务会在 critic 输入处报形状错误；标量辅助张量（如帧索引）恰好不受影响，因为两种展平对其结果相同。想象的奖励与终止不受影响：那里本来就只展平批次轴。`tests/test_task_shapes.py` 新增一个辅助张量含 `(3, DIM)` 观测历史的重定向任务形态，在 CPU 与 CUDA 图下各训练一遍。
+
 ## 0.1.1 (2026-12-03)
 
 ### Changed / 变更

@@ -1367,11 +1367,14 @@ class SuperMimicLearner:
         if not self.config.no_critic:
             with torch.no_grad():
                 critic_states = state_rollout(initial_state, states)
+                # Time-major like ``critic_states``: the start, then every imagined
+                # step, each over the batch. Only those two axes are flattened, so an
+                # auxiliary tensor keeps its per-state shape beside its state's row.
                 critic_aux = {
                     name: torch.cat(
                         (start[name].unsqueeze(0), torch.stack([step[name] for step in all_aux])),
                         0,
-                    ).flatten()
+                    ).flatten(0, 1)
                     for name in self._aux_names
                 }
                 critic_context = (
