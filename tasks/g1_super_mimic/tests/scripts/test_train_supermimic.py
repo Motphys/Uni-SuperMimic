@@ -208,7 +208,7 @@ def test_checkpoint_resolver_supports_resume_and_numbered_evaluation(
 def test_launch_overhead_switches_default_to_auto_in_the_task_config() -> None:
     cfg = _compose()
     learner_cfg = build_learner_config(cfg)
-    # ``None`` / ``"auto"`` follow the device (on for NVIDIA CUDA); the C++ inductor
+    # ``None`` / ``"auto"`` follow the device (on for a CUDA device); the C++ inductor
     # wrapper stays opt-in. Every switch must be spelled in the owner config.
     expected = {
         "critic_update": "auto",

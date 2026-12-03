@@ -63,8 +63,8 @@ class SuperMimicConfig:
     # (forward, backward, gradient clipping, Adam step) into one CUDA graph on the
     # first use and replays it once per iteration; the math is the same eager ops on
     # static buffers, with the permutations still drawn outside the graph. ``auto``
-    # (the default) picks ``graph`` on NVIDIA CUDA and ``eager`` anywhere else (CPU,
-    # MPS, ROCm), where CUDA graphs are not available.
+    # (the default) picks ``graph`` on a CUDA device (NVIDIA CUDA or ROCm) and ``eager``
+    # anywhere else (CPU, MPS), where CUDA graphs are not available.
     critic_update: Literal["auto", "eager", "graph"] = "auto"
     # BlinkMimic2-style exams, all off by default: ``exam_frac`` 0 disables the
     # whole mechanism and keeps the pre-exam behavior. When enabled, the last
@@ -94,10 +94,12 @@ class SuperMimicConfig:
     amp: Literal["none", "bf16"] = "bf16"
     compile: bool = True
     # Host launch-overhead reductions. None of them changes the update math. The
-    # tri-state switches read ``None`` (the default) as "on for NVIDIA CUDA, off
-    # anywhere else"; ``True`` requires NVIDIA CUDA and ``False`` forces the original
-    # path. The training loop is launch-bound on fast GPUs, so by default the host
-    # work is moved out of the way wherever the device supports it.
+    # tri-state switches read ``None`` (the default) as "on for a CUDA device (NVIDIA
+    # CUDA or ROCm), off anywhere else"; ``True`` requires a CUDA device and ``False``
+    # forces the original path. The training loop is launch-bound on fast GPUs, so by
+    # default the host work is moved out of the way wherever the device supports it.
+    # On ROCm the graphs run with the runtime workarounds of ``unisupermimic.training.graphs``,
+    # and a graph over its node budget stays eager there.
     # ``wm_graph`` / ``policy_graph`` replay the gradient step of ``wm_update`` / of
     # the policy in ``policy_update`` (imagination rollout + objective + backward) from
     # an explicit CUDA graph with persistent input buffers. Gradient clipping and the

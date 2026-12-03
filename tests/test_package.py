@@ -117,5 +117,8 @@ def test_library_needs_only_unilab_torch_and_rich() -> None:
         name for require, name in zip(requires, names, strict=True) if "extra ==" not in require
     }
     extras = {require.split(";")[0].strip() for require in requires if "extra ==" in require}
-    assert base == {"unilab", "rich", "torch"}, base
+    # The ROCm dependency profile (pyproject.rocm.toml) adds torch's ROCm triton as two direct
+    # requirements; nothing else belongs to the library.
+    required = {"unilab", "rich", "torch"}
+    assert required <= base <= required | {"triton", "triton-rocm"}, base
     assert extras == {"tensorboard>=2.21.0"}, extras

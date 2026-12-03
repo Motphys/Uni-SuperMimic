@@ -204,10 +204,14 @@ construction.
 | Precision and compilation | `amp` (`bf16` or `none`), `compile` (True) |
 | Launch-overhead reductions | `critic_update` (`auto`), `wm_graph`, `policy_graph`, `optimizer_graph`, `collect_graph`, `stats_on_device` (all `None` = auto), `no_sync` (True), `inductor_cpp_wrapper` (False) |
 
-The launch-overhead switches are tri-state: `None` follows the device (on for
-NVIDIA CUDA, off anywhere else), `True` requires NVIDIA CUDA and `False` forces
-the original path. None of them changes the update math; each replay is
-bit-identical to the eager computation (the tests check it).
+The launch-overhead switches are tri-state: `None` follows the device (on for a
+CUDA device, NVIDIA CUDA or ROCm, off anywhere else), `True` requires a CUDA
+device and `False` forces the original path. None of them changes the update
+math; each replay is bit-identical to the eager computation (the tests check
+it). On ROCm the graphs run with two workarounds for the runtime of
+`unisupermimic.training.graphs` (capture on the warm-up stream, no relaunch of
+a graph whose previous replay is still in flight), and a graph above
+`ROCM_GRAPH_NODE_BUDGET` stays eager.
 
 - `critic_update`: `graph` captures the whole critic minibatch loop into one
   CUDA graph.

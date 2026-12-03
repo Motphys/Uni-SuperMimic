@@ -65,7 +65,7 @@ def make_learner(env, config, log_dir, *, seed: int = SEED, **kwargs) -> SuperMi
 def eager_config(**overrides) -> SuperMimicConfig:
     """``make_config()`` with every launch-overhead switch forced onto its original path.
 
-    The switches default to ``auto`` (on for NVIDIA CUDA), so a test that isolates one
+    The switches default to ``auto`` (on for a CUDA device), so a test that isolates one
     of them pins the others to eager / synced whichever device it runs on.
     """
     values = dict(

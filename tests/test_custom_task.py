@@ -259,7 +259,7 @@ def test_action_noise_is_clipped_and_drawn_from_the_global_generator(tmp_path) -
 
 @needs_cuda
 def test_custom_task_replays_from_cuda_graphs_like_eager(tmp_path) -> None:
-    """With every graph on (the default on NVIDIA CUDA), the custom codec and actor train
+    """With every graph on (the default on a CUDA device), the custom codec and actor train
     like the eager path: same metrics, same parameters."""
     # An injected actor is built by the task, so the task seeds its initialization too.
     torch.manual_seed(7)

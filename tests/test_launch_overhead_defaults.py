@@ -1,4 +1,8 @@
-"""The launch-overhead switches default to ``auto``: on for NVIDIA CUDA, original path elsewhere."""
+"""The launch-overhead switches default to ``auto``: on for a CUDA device, original path elsewhere.
+
+On ROCm they take the same path as on NVIDIA CUDA, with the runtime workarounds of
+``unisupermimic.training.graphs`` (see ``test_cuda_graph.py`` for those).
+"""
 
 from __future__ import annotations
 
@@ -65,7 +69,7 @@ def test_auto_keeps_every_original_path_off_cuda(tmp_path) -> None:
     assert len(learner.stats["r"]) == 12
 
 
-def test_explicit_switches_need_nvidia_cuda(tmp_path) -> None:
+def test_explicit_switches_need_cuda(tmp_path) -> None:
     for name, value in (
         ("wm_graph", True),
         ("policy_graph", True),
@@ -84,7 +88,7 @@ def test_explicit_off_keeps_the_original_paths_on_any_device(tmp_path, device) -
 
 
 @needs_cuda
-def test_auto_enables_every_switch_on_nvidia_cuda(tmp_path) -> None:
+def test_auto_enables_every_switch_on_cuda(tmp_path) -> None:
     learner = make_learner(FakeEnv(), make_config(), tmp_path, device="cuda")
     assert learner._cuda_graphs
     assert learner._critic_graph_enabled

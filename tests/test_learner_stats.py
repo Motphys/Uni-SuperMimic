@@ -402,7 +402,7 @@ def test_stats_on_device_is_auto_by_default(tmp_path) -> None:
     assert SuperMimicConfig().stats_on_device is None
     assert "stats_on_device" in {field.name for field in fields(SuperMimicConfig)}
     learner = make_learner(FakeEnv(num_envs=8), make_config(), tmp_path)
-    # ``auto`` keeps the synced path anywhere but NVIDIA CUDA (this learner is on CPU).
+    # ``auto`` keeps the synced path anywhere but a CUDA device (this learner is on CPU).
     assert learner.config.stats_on_device is None
     assert learner._stats_on_device is False
     assert learner._dev_stats is None and learner._dev_unit is None

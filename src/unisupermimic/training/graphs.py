@@ -1,13 +1,101 @@
-"""Explicit CUDA graph replay for fixed-shape update steps."""
+"""Explicit CUDA graph replay for fixed-shape update steps.
+
+On ROCm the same graphs work, with two workarounds for its runtime (:func:`capture_stream`,
+:class:`ReplayGuard`) and a size limit (:func:`over_rocm_node_budget`); on NVIDIA CUDA none
+of them changes what runs.
+"""
 
 from __future__ import annotations
 
+import ctypes
+import warnings
 from collections.abc import Callable, Mapping
 from typing import Any
 
 import torch
 
 Inputs = Mapping[str, Any]  # tensors, or nested mappings of tensors
+
+
+def is_rocm() -> bool:
+    """Whether torch runs on ROCm (HIP), where CUDA graphs need the workarounds of this module."""
+    return getattr(torch.version, "hip", None) is not None
+
+
+def capture_stream(warmup: torch.cuda.Stream) -> torch.cuda.Stream | None:
+    """The stream to capture on: the warm-up stream on ROCm, torch's own capture stream elsewhere.
+
+    The ROCm BLAS libraries allocate their per-(thread, stream) workspace lazily with
+    ``hipMalloc``, and a backward's GEMMs run on autograd's thread, which torch does not warm
+    up before the capture. On a fresh capture stream that first allocation happens inside the
+    capture (``hipErrorStreamCaptureUnsupported``; with hipBLASLt the process then hangs).
+    Capturing on the stream the warm-ups just ran on finds every workspace in place.
+    """
+    return warmup if is_rocm() else None
+
+
+# Graphs of about 20k nodes crash the ROCm 7.2 runtime on replay (a use-after-free in its
+# deferred signal handling, a SIGSEGV in the process). A graph above the budget stays eager.
+ROCM_GRAPH_NODE_BUDGET = 16384
+
+
+def rocm_graph_node_count(graph: torch.cuda.CUDAGraph) -> int | None:
+    """The node count of a kept graph on ROCm; ``None`` wherever the runtime does not tell."""
+    raw_graph = getattr(graph, "raw_cuda_graph", None)
+    if raw_graph is None:
+        return None
+    try:
+        hip = ctypes.CDLL("libamdhip64.so")
+    except OSError:
+        return None
+    count = ctypes.c_size_t(0)
+    status = hip.hipGraphGetNodes(ctypes.c_void_p(raw_graph()), None, ctypes.byref(count))
+    return count.value if status == 0 else None
+
+
+def over_rocm_node_budget(graph: torch.cuda.CUDAGraph) -> bool:
+    """Whether ``graph`` is too large for the ROCm runtime to replay (warns once, here)."""
+    if not is_rocm():
+        return False
+    nodes = rocm_graph_node_count(graph)
+    if nodes is None or nodes <= ROCM_GRAPH_NODE_BUDGET:
+        return False
+    warnings.warn(
+        f"a CUDA graph of {nodes} nodes exceeds the ROCm budget of {ROCM_GRAPH_NODE_BUDGET}: "
+        "the step runs eagerly (the ROCm runtime crashes on replaying larger graphs)",
+        stacklevel=2,
+    )
+    return True
+
+
+class ReplayGuard:
+    """Replay a CUDA graph; on ROCm never relaunch it while its previous replay is in flight.
+
+    ``hipGraphLaunch`` of an execution whose last launch has not completed is a use-after-free
+    in the ROCm 7.2 runtime (SIGSEGV in its ``InterceptQueue::StoreRelaxed``), and the training
+    loop replays the world-model graphs five times in a row. One event per graph: waited for
+    before the launch, recorded after it. On NVIDIA CUDA this is the plain ``graph.replay()``.
+    """
+
+    def __init__(self) -> None:
+        """One graph's guard, with no launch recorded yet."""
+        self._event: torch.cuda.Event | None = None
+
+    def replay(self, graph: torch.cuda.CUDAGraph) -> None:
+        """Launch ``graph`` on the current stream, behind its previous launch on ROCm."""
+        if not is_rocm():
+            graph.replay()
+            return
+        if self._event is not None:
+            self._event.synchronize()
+        graph.replay()
+        if self._event is None:
+            self._event = torch.cuda.Event()
+        self._event.record()
+
+    def reset(self) -> None:
+        """Forget the pending launch of a graph that was dropped."""
+        self._event = None
 
 
 def _flatten(value: Inputs) -> list[torch.Tensor]:
@@ -120,6 +208,10 @@ class CapturedUpdate:
     the capture, because the capture runs the body three times on a side stream for real,
     and what it returns is called once the graph exists, so that the replay below is the
     single update this call performs.
+
+    On ROCm the capture runs on the warm-up stream (:func:`capture_stream`), every replay
+    waits for the previous one (:class:`ReplayGuard`), and a graph over the runtime's size
+    budget leaves the step eager (:func:`over_rocm_node_budget`).
     """
 
     def __init__(
@@ -139,6 +231,8 @@ class CapturedUpdate:
         self.body: Callable[[Any], Any] | None = None
         self.graph: torch.cuda.CUDAGraph | None = None
         self.outputs: Any = None
+        self._refused = False  # the captured graph was over ROCm's node budget: stay eager
+        self._replay = ReplayGuard()
 
     @property
     def replaying(self) -> bool:
@@ -164,6 +258,8 @@ class CapturedUpdate:
         self.body = None
         self.graph = None
         self.outputs = None
+        self._refused = False
+        self._replay.reset()
 
     def step(self, body: Callable[[Any], Any], inputs: Inputs) -> Any:
         """Run ``body(inputs)`` eagerly during the warm-up, then from the captured graph."""
@@ -183,13 +279,14 @@ class CapturedUpdate:
             target.copy_(source)
         if self.graph is None:
             self.calls += 1
-            if self.calls <= self.warmup:
+            if self.calls <= self.warmup or self._refused:
                 assert self.body is not None
                 return self.body(self.inputs)
-            self._capture()
+            if not self._capture():
+                return self.outputs
         graph = self.graph
         assert graph is not None
-        graph.replay()
+        self._replay.replay(graph)
         if not self.clone_outputs:
             return self.outputs
         outputs = list(self.outputs)
@@ -197,8 +294,12 @@ class CapturedUpdate:
             outputs[index] = outputs[index].clone()
         return tuple(outputs)
 
-    def _capture(self) -> None:
-        """Warm the body up on a side stream, capture it, restore the snapshot and rewind the RNG."""
+    def _capture(self) -> bool:
+        """Warm the body up on a side stream, capture it, restore the snapshot and rewind the RNG.
+
+        Returns ``False`` when the captured graph is over ROCm's node budget: the body then
+        ran eagerly once more, as the replay would have, and the step stays eager for good.
+        """
         assert self.inputs is not None and self.body is not None
         flattened = _flatten(self.inputs)
         device = (
@@ -220,8 +321,8 @@ class CapturedUpdate:
                     self.outputs = self.body(self.inputs)
                 self.outputs = None
             torch.cuda.current_stream(device).wait_stream(side)
-            graph = torch.cuda.CUDAGraph()
-            with torch.cuda.graph(graph):
+            graph = torch.cuda.CUDAGraph(keep_graph=is_rocm())  # kept: its size is checked below
+            with torch.cuda.graph(graph, stream=capture_stream(side)):
                 self.outputs = self.body(self.inputs)
         finally:
             if restore is not None:
@@ -229,7 +330,23 @@ class CapturedUpdate:
         # The side-stream warmup and the capture consumed random numbers for steps that
         # the replay below redoes: rewind so the replayed update sees the eager sequence.
         torch.cuda.set_rng_state(rng_state, device)
+        if over_rocm_node_budget(graph):
+            graph.reset()
+            self._refused = True
+            self.outputs = self.body(self.inputs)
+            return False
         self.graph = graph
+        return True
 
 
-__all__ = ["CapturedUpdate", "cumprod_without_host_sync", "snapshot_tensors"]
+__all__ = [
+    "ROCM_GRAPH_NODE_BUDGET",
+    "CapturedUpdate",
+    "ReplayGuard",
+    "capture_stream",
+    "cumprod_without_host_sync",
+    "is_rocm",
+    "over_rocm_node_budget",
+    "rocm_graph_node_count",
+    "snapshot_tensors",
+]

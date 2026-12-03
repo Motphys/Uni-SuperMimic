@@ -38,8 +38,8 @@ algo:
   # Critic minibatch loop of policy_update: eager (Python steps every minibatch, the
   # original path), graph (the whole loop captured into one CUDA graph and replayed
   # once per iteration; same eager ops on static buffers, permutations drawn outside the
-  # graph, learning rate read from a device tensor; requires NVIDIA CUDA), or auto
-  # (the default: graph on NVIDIA CUDA, eager anywhere else).
+  # graph, learning rate read from a device tensor; requires a CUDA device), or auto
+  # (the default: graph on a CUDA device (NVIDIA CUDA or ROCm), eager anywhere else).
   critic_update: auto
   lr_decay_iters: 12000
   # BlinkMimic2-style actor-only imagined failure penalty (0 disables; 3.0 is
@@ -72,7 +72,7 @@ algo:
   # Collect statistics (sim_rew / ep_len / ep_ret_norm / term_frac) on the device:
   # no per-step host sync in collect, read back once per log_every period. The CSV
   # keeps its definitions; those TensorBoard scalars become one point per period.
-  # Tri-state like the switches below (null = on for NVIDIA CUDA, off elsewhere);
+  # Tri-state like the switches below (null = on for a CUDA device, off elsewhere);
   # true forces it on, false keeps the synced path.
   stats_on_device: null
   amp: bf16
@@ -80,8 +80,9 @@ algo:
   # Host launch-overhead reductions. wm_graph / policy_graph replay the gradient step of
   # wm_update / of the policy in policy_update (imagination rollout + objective +
   # backward) from an explicit CUDA graph with persistent input buffers; the math is
-  # unchanged. Tri-state: null (the default) enables them on NVIDIA CUDA and keeps them
-  # off anywhere else, true requires NVIDIA CUDA, false forces the original path.
+  # unchanged. Tri-state: null (the default) enables them on a CUDA device (NVIDIA CUDA
+  # or ROCm) and keeps them off anywhere else, true requires a CUDA device, false forces
+  # the original path. On ROCm a graph over the runtime's node budget stays eager.
   wm_graph: null
   policy_graph: null
   # optimizer_graph replays the optimizer step after each of those graphs as well
