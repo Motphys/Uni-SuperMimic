@@ -27,13 +27,13 @@ UniSuperMimic brings [SuperMimic](https://supermimic.github.io) to **UniLab** in
 - **Three simulation backends**: switch between mjwarp, MuJoCo, and Motrix without changing the policy or dataset configuration.
 
 <p align="center">
-  <img src="docs/assets/time_comparison.png" alt="Training wall-clock time versus reported tracking score across SuperMimic projects" width="95%">
+  <img src="https://raw.githubusercontent.com/Motphys/Uni-SuperMimic/main/docs/assets/time_comparison.png" alt="Training wall-clock time versus reported tracking score across SuperMimic projects" width="95%">
 </p>
 
 <p align="center"><em>Training wall-clock time to the reported result, with each project's reported tracking score (log-scale time axis). USM (MLP) times exclude one-off compilation. Its two mjwarp scores are three-seed means, and its CPU simulation runs use one seed. USM (Joint Attention) shows the 4,000-iteration checkpoints from one run per GPU, including in-loop compilation. The purple row shows MetaCircle AI’s 1,600-iteration H100 record. Historical runs and ablations are archived in <a href="docs/results_history.md">docs/results_history.md</a>.</em></p>
 
 <p align="center">
-  <img src="docs/assets/supermimic_comparison.gif" alt="SuperMimic policy and reference motion comparison" width="95%">
+  <img src="https://raw.githubusercontent.com/Motphys/Uni-SuperMimic/main/docs/assets/supermimic_comparison.gif" alt="SuperMimic policy and reference motion comparison" width="95%">
 </p>
 
 <p align="center"><em>Solid robot: SuperMimic policy. Blue ghost: reference motion.</em></p>
@@ -72,7 +72,7 @@ learner.train(run=RunConfig(iterations=8000), sink=SuperMimicLogger(env_name="G1
 policy = learner.pi_avg.module  # the deployed (EMA) policy; the codec and MDP replay it
 ```
 
-The contract, the configuration and the checkpoint format are documented in [docs/library.md](docs/library.md); the G1 application under `tasks/g1_super_mimic` is a complete, commented example.
+The contract, the configuration and the checkpoint format are documented in [docs/library.md](https://github.com/Motphys/Uni-SuperMimic/blob/main/docs/library.md); the G1 application under `tasks/g1_super_mimic` is a complete, commented example.
 
 ## Repository Structure
 
@@ -117,7 +117,7 @@ The application below runs from a checkout of this repository, with the library 
 
 ## Installation
 
-Requirements: Linux, Python 3.10–3.13, and [uv](https://docs.astral.sh/uv/). A CUDA GPU is required for mjwarp training. Run all commands from the repository root. `uv run` uses `uv.lock` to synchronize the project, PyPI `unilab`, all three simulation backends, and development dependencies.
+Requirements: Linux, Python 3.11–3.13, and [uv](https://docs.astral.sh/uv/). A CUDA GPU is required for mjwarp training. Run all commands from the repository root. `uv run` uses `uv.lock` to synchronize the project, PyPI `unilab`, all three simulation backends, and development dependencies.
 
 ```bash
 uv run unisupermimic-train --help
@@ -337,7 +337,7 @@ By default, the reference root XY is aligned with the policy to highlight whole-
 
 ## Results
 
-Previous result tables and ablations (LAFAN1, the 12000-iteration BONES-SEED run, EMA/no-sync, Muon, and the pre-graph default recipe) are archived in [docs/results_history.md](docs/results_history.md).
+Previous result tables and ablations (LAFAN1, the 12000-iteration BONES-SEED run, EMA/no-sync, Muon, and the pre-graph default recipe) are archived in [docs/results_history.md](https://github.com/Motphys/Uni-SuperMimic/blob/main/docs/results_history.md).
 
 The default recipe trains with unilab 1.6.4's fixed-shape autoreset chain enabled through the single `env.autoreset_cuda_graph` switch: masked autoreset, persistent step buffers, deferred finite validation, and reset-segment CUDA graph capture on top of the task-side fixed-address state-publication carriers. Deterministic evaluation keeps the selected-row reset lifecycle, so the evaluation contract is unchanged. On a CUDA device (NVIDIA CUDA or ROCm) the learner also replays its fixed-shape work from CUDA graphs, on by default: the critic loop and the world-model and policy gradient steps (`algo.critic_update`, `algo.wm_graph`, `algo.policy_graph`), their optimizer steps (`algo.optimizer_graph`), and the learner's own work around each `env.step` of a collect step (`algo.collect_graph`). Each replay is bit-identical to the eager computation, and each switch takes the eager path on other devices.
 
@@ -350,7 +350,7 @@ Three seeds per GPU (mjwarp, 4096 environments, one RTX 4090 or one RTX 5090 per
 
 Steady-state learner throughput is ~8.8 it/s on one RTX 4090 and ~9.7 it/s on one RTX 5090 (iterations 1000–8000). The RTX 5090 host (Xeon Platinum 8380) has roughly a third of the single-core speed of the RTX 4090 hosts (Ryzen 9 9950X); with the learner-side CUDA graphs the host's remaining work per iteration is below the GPU time on both machines, so the iteration time is set by the GPU.
 
-![Training curves, per-iteration mean of 3 seeds, RTX 4090 vs RTX 5090](docs/assets/graph8k_curves.png)
+![Training curves, per-iteration mean of 3 seeds, RTX 4090 vs RTX 5090](https://raw.githubusercontent.com/Motphys/Uni-SuperMimic/main/docs/assets/graph8k_curves.png)
 
 The same default recipe also runs with the physics on the host CPU: `task=g1_super_mimic/mujoco` and `task=g1_super_mimic/motrix` step the 4096 environments with MuJoCo or Motrix on the CPU while the environment tensors and the learner stay on the GPU, so the learner-side CUDA graphs above remain on. Single seed on one RTX 4090 with a Ryzen 9 9950X host, and on one MI300X (ROCm) with a Xeon 8568Y+ host; same evaluation and time convention as above:
 
@@ -389,4 +389,4 @@ uv run tools/prepare_supermimic_assets.py --validate-only
 
 ## License
 
-The repository code is released under [Apache-2.0](LICENSE); Copyright 2026 Motphys. The implementation was developed with reference to the SuperMimic reference code in `supermimic_vibed`, the BONES-SEED data pipeline was adapted from SuperMimic-Reproduced, and the training logger is adapted from UniLab's logging (Apache-2.0); their licenses and original copyright notices are preserved in `LICENSES/`. The Newton-Schulz orthogonalization and the learning-rate adjustment of the Muon optimizer follow PyTorch (BSD-3-Clause; `LICENSES/BSD-3-PyTorch.txt`). UniLab and UniSim are separate upstream projects under Apache-2.0; MuJoCo/mjwarp, MotrixSim, and the datasets keep their own licenses. This repository does not relicense those external dependencies or downloaded assets.
+The repository code is released under [Apache-2.0](https://github.com/Motphys/Uni-SuperMimic/blob/main/LICENSE); Copyright 2026 Motphys. The implementation was developed with reference to the SuperMimic reference code in `supermimic_vibed`, the BONES-SEED data pipeline was adapted from SuperMimic-Reproduced, and the training logger is adapted from UniLab's logging (Apache-2.0); their licenses and original copyright notices are preserved in `LICENSES/`. The Newton-Schulz orthogonalization and the learning-rate adjustment of the Muon optimizer follow PyTorch (BSD-3-Clause; `LICENSES/BSD-3-PyTorch.txt`). UniLab and UniSim are separate upstream projects under Apache-2.0; MuJoCo/mjwarp, MotrixSim, and the datasets keep their own licenses. This repository does not relicense those external dependencies or downloaded assets.

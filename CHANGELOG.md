@@ -3,7 +3,7 @@
 UniSuperMimic follows [Semantic Versioning](https://semver.org/). Every user-visible change lands under `Unreleased` with an English entry followed by its Chinese translation; release maintainers rename the section at release time.
 UniSuperMimic 遵循[语义化版本](https://semver.org/)。每项用户可见的变更先记录在 `Unreleased` 下（英文在前、中文在后），发版时由维护者改写为版本号。
 
-## Unreleased
+## 0.1.0 (2026-12-03)
 
 ### Added / 新增
 
@@ -15,6 +15,8 @@ UniSuperMimic 遵循[语义化版本](https://semver.org/)。每项用户可见�
   配置：`lr_schedule`（`cosine` 或 `constant`）、`normalize_values`、`warmup_steps`、`wm_only_iterations`、`action_noise_std`、`action_clip`，以及 learner 上显式的 `seed=`，供需要自定义训练节奏的任务使用。
 - `unisupermimic.contracts.task_spec` / `spec_mismatches`: the task-side facts a checkpoint must match (codec, input and goal dimensions, history length, auxiliary schema). The learner refuses to resume on another contract, and the G1 evaluator refuses to evaluate a checkpoint on one.
   `unisupermimic.contracts.task_spec` / `spec_mismatches`：检查点必须匹配的任务侧事实（编解码器、输入与目标维度、历史长度、辅助张量 schema）。learner 拒绝在不匹配的契约上续训，G1 评测器也拒绝评测不匹配的检查点。
+- An opt-in Joint Attention actor, `unisupermimic.joint_attention.JointAttentionConfig`, after MetaCircle AI's SuperMimic Speedrun policy; the G1 recipe is `uv run unisupermimic-train joint-attention`. The actor attends over 10 future reference tokens and 10 observation-history tokens (4 heads, width 192), feeds each group through its own SwiGLU block and reads the joint actions from both; Muon updates the attention, SwiGLU and readout matrices and Adam the rest of the actor. The recipe defaults to 4,000 iterations and saves a checkpoint every 2,000; the evaluation and the sim2sim checks rebuild the actor layout from the run's configuration, and `algo.checkpoint_replay=true` also stores the replay buffer in the checkpoints. On BONES-SEED (learner seed 0, all 129,487 clips) 8,000 iterations reach 0.9453 mean normalized return with 177 failed clips on an RTX 4090 (MLP: 0.9300 / 235); the default recipe keeps the MLP.
+  可选的 Joint Attention actor：`unisupermimic.joint_attention.JointAttentionConfig`，取自 MetaCircle AI 的 SuperMimic Speedrun 策略；G1 配方为 `uv run unisupermimic-train joint-attention`。actor 对 10 个未来参考帧 token 与 10 个观测历史 token 做注意力（4 头、宽度 192），每组各接一个 SwiGLU 块，读出层由两组共同给出关节动作；注意力、SwiGLU 与读出矩阵用 Muon 更新，actor 其余参数用 Adam。配方默认 4,000 次迭代、每 2,000 次保存检查点；评测与 sim2sim 校验从 run 的配置重建 actor 结构，`algo.checkpoint_replay=true` 时检查点同时保存回放缓冲区。BONES-SEED（learner seed 0，全部 129,487 个片段）8,000 次迭代在 RTX 4090 上达到平均归一化回报 0.9453、失败片段 177（MLP 为 0.9300 / 235）；默认配方仍是 MLP。
 
 ### Changed / 变更
 
@@ -52,3 +54,5 @@ UniSuperMimic 遵循[语义化版本](https://semver.org/)。每项用户可见�
   `tests/test_package.py` 接受 ROCm 依赖 profile（其直接依赖多出 torch 的 ROCm triton）；`make sync-rocm` 下库测试也通过。
 - `unisupermimic-eval` exits cleanly. It printed its result and then crashed in `env.close()` (UniLab's termination manager zeroes a buffer that the inference-mode rollout had allocated).
   `unisupermimic-eval` 正常退出。此前它打印结果后在 `env.close()` 里崩溃（UniLab 的 termination manager 去清零一个由 inference-mode 的 rollout 分配的缓冲区）。
+- The G1 motion sampler caps the starting frame at each clip's penultimate frame, terminal-only bins included, so every sampled start has a next frame (all recipes). The BONES-SEED foot-geometry check compares the MuJoCo geometry types as integers.
+  G1 的动作采样器把起始帧上限压到每个片段的倒数第二帧（terminal-only 的 bin 也一样），每个采样起点都有下一帧（对所有配方生效）。BONES-SEED 的足部几何检查按整数比较 MuJoCo 的几何类型。
