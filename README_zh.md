@@ -117,7 +117,7 @@ CHANGELOG.md, LICENSE, LICENSES/, pyproject.toml, uv.lock, Makefile
 
 ## 安装
 
-环境：Linux、Python 3.10–3.13、[uv](https://docs.astral.sh/uv/)；mjwarp 训练需要 CUDA GPU。以下命令均在仓库根目录执行，`uv run` 按 `uv.lock` 同步项目、PyPI `unilab`、三种仿真后端和开发依赖。
+环境：Linux、Python 3.11–3.13、[uv](https://docs.astral.sh/uv/)；mjwarp 训练需要 CUDA GPU。以下命令均在仓库根目录执行，`uv run` 按 `uv.lock` 同步项目、PyPI `unilab`、三种仿真后端和开发依赖。
 
 ```bash
 uv run unisupermimic-train --help
