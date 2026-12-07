@@ -11,7 +11,7 @@ from unisupermimic.contracts import TRANSITION_ONLY_FIELDS, TensorSpec
 WINDOW_FIELDS = ("s", "s1", "a", "done")
 """Transition fields every task has; ``sample_windows`` adds ``xi`` when the task has a context."""
 
-REQUIRED_FIELDS = ("s", "s1", "a", "r", "ep_step", "done")
+REQUIRED_FIELDS = ("s", "s1", "a", "r", "ep_step", "done", "truncated")
 """Fields the replay buffer refuses a schema without."""
 
 
@@ -43,10 +43,10 @@ class ReplayBuffer:
         missing = [name for name in REQUIRED_FIELDS if name not in self.fields]
         if missing:
             raise ValueError(f"ReplayBuffer schema is missing the fields {missing}")
-        self.window_fields = ("s", "s1", "a") + (("xi",) if "xi" in self.fields else ()) + ("done",)
         self.frame_fields = tuple(
             name for name in self.fields if name not in TRANSITION_ONLY_FIELDS
         )
+        self.window_fields = (*self.frame_fields, "s1", "a", "r", "done", "truncated")
         self.data = {}
         for key, spec in self.fields.items():
             self.data[key] = torch.zeros(
@@ -58,7 +58,11 @@ class ReplayBuffer:
     def add(self, transition: Mapping[str, torch.Tensor]) -> None:
         """Write one step's transition into the next ring slot."""
         for key in self.fields:
-            self.data[key][self.ptr] = transition[key]
+            if key == "truncated" and key not in transition:
+                hard = transition.get("term", torch.zeros_like(transition["done"]))
+                self.data[key][self.ptr] = transition["done"] & ~hard
+            else:
+                self.data[key][self.ptr] = transition[key]
         self.ptr = (self.ptr + 1) % self.steps
         self.size = min(self.size + 1, self.steps)
 
@@ -66,11 +70,15 @@ class ReplayBuffer:
         """Map age-ordered time indices (zero is oldest) to storage rows."""
         return (self.ptr - self.size + age) % self.steps
 
-    def sample_windows(self, batch: int, window: int) -> dict[str, torch.Tensor]:
-        """Sample ``window``-step windows and mask transitions after episode ends."""
-        if not 1 <= window <= self.size:
-            raise ValueError(f"window length must be in [1, {self.size}], got {window}")
-        start = torch.randint(0, self.size - window + 1, (batch,), device=self.device)
+    def sample_windows(
+        self, batch: int, window: int, *, recent: int | None = None
+    ) -> dict[str, torch.Tensor]:
+        """Sample windows, optionally restricting starts to the newest ``recent`` steps."""
+        available = self.size if recent is None else min(self.size, recent)
+        if not 1 <= window <= available:
+            raise ValueError(f"window length must be in [1, {available}], got {window}")
+        start = torch.randint(0, available - window + 1, (batch,), device=self.device)
+        start = start + self.size - available
         env = torch.randint(0, self.num_envs, (batch,), device=self.device)
         ages = start.unsqueeze(-1) + torch.arange(window, device=self.device)
         rows = self._row(ages)

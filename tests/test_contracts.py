@@ -57,7 +57,18 @@ def test_frame_task_schemas_carry_previous_action_and_aux() -> None:
         "done": TensorSpec((), torch.bool),
     }
     replay = replay_schema(mdp)
-    assert list(replay) == ["s", "s1", "a", "a_prev", "xi", "r", "f", "ep_step", "done"]
+    assert list(replay) == [
+        "s",
+        "s1",
+        "a",
+        "a_prev",
+        "xi",
+        "r",
+        "f",
+        "ep_step",
+        "done",
+        "truncated",
+    ]
     assert replay["ep_step"] == TensorSpec((), torch.int32)  # the buffer stores int32
     assert frame_fields(replay) == ("s", "a_prev", "xi", "f")
     assert aux_specs(mdp) == {"f": TensorSpec((), torch.int64)}

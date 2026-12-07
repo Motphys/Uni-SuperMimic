@@ -13,12 +13,13 @@ from typing import Literal, overload
 import torch
 
 from unisupermimic.contracts import MdpBase, TensorSpec
-from unisupermimic.contracts.codec import FloatingBaseCodec, FloatingBaseState, invariant_features
+from unisupermimic.contracts.codec import FloatingBaseCodec, FloatingBaseState
 from unisupermimic.contracts.geometry import mat_to_6d, matmul, matvec, rot_angle_sq, yaw_mat
 
 from .kinematics import G1Kinematics
+from .maxcoord import MaxCoordCodec
 from .motion import CONTROL_DT, MotionLib
-from .robot import NUM_JOINTS
+from .robot import G1_JOINT_NAMES, NUM_JOINTS, action_scale
 
 NUM_J = NUM_JOINTS
 STATE_DIM = 13 + 2 * NUM_J
@@ -114,7 +115,7 @@ class MDP(MdpBase):
         kin: G1Kinematics,
         motion: MotionLib,
         default_q: torch.Tensor,
-        codec: FloatingBaseCodec,
+        codec: FloatingBaseCodec | MaxCoordCodec,
         cfg: RewardCfg | None = None,
         goal_frames: int = 10,
         history_length: int = HISTORY_LENGTH,
@@ -137,11 +138,14 @@ class MDP(MdpBase):
         self.goal_dim = GOAL_FRAME_DIM * goal_frames
         self.history_length = history_length
         self.default_q = default_q
+        device = default_q.device
+        self.action_scale = torch.tensor(
+            [action_scale(name) for name in G1_JOINT_NAMES], device=device, dtype=torch.float32
+        )
         middle = (kin.q_lo + kin.q_hi) / 2
         half_range = (kin.q_hi - kin.q_lo) / 2
         self.soft_lo = middle - half_range * self.cfg.soft_limit_factor
         self.soft_hi = middle + half_range * self.cfg.soft_limit_factor
-        device = default_q.device
         self.obs_noise = OBS_NOISE.to(device)
         self._compile_backend: str | None = None
 
@@ -175,7 +179,7 @@ class MDP(MdpBase):
         new.kin = self.kin.to(device)
         new.motion = self.motion.to(device)
         new.codec = self.codec.to(device)
-        for name in ("default_q", "soft_lo", "soft_hi", "obs_noise"):
+        for name in ("default_q", "action_scale", "soft_lo", "soft_hi", "obs_noise"):
             setattr(new, name, getattr(self, name).to(device))
         # Compiled step-path wrappers close over the instance they were built
         # from. A shallow copy would pair its own (moved) inputs with the
@@ -195,7 +199,9 @@ class MDP(MdpBase):
         return {"f": TensorSpec((), torch.int64)}
 
     def advance_aux(self, aux: dict[str, torch.Tensor]) -> dict[str, torch.Tensor]:
-        return {"f": aux["f"] + 1}
+        frames = aux["f"]
+        clip_end = self.motion.clip_end[self.motion.clip_id[frames]]
+        return {"f": torch.minimum(frames + 1, clip_end)}
 
     def observe(
         self,
@@ -375,7 +381,7 @@ class MDP(MdpBase):
         goal = self.motion.goal(aux["f"], self.goal_frames)
         return torch.cat(
             (
-                invariant_features(state),
+                self.codec.features(state),
                 goal,
                 normalized_context,
             ),
@@ -390,6 +396,41 @@ class MDP(MdpBase):
                 context[..., 30:33] / 0.05,
             ),
             -1,
+        )
+
+    def idm_kinematic_action(
+        self, state: FloatingBaseState, aux: dict[str, torch.Tensor], context: torch.Tensor
+    ) -> torch.Tensor:
+        """Closed-loop position action toward the next reference frame."""
+        frames = aux["f"]
+        next_frames = torch.minimum(frames + 1, self.motion.clip_end[self.motion.clip_id[frames]])
+        reference_q = self.motion.q[next_frames]
+        target_q = state[4] + (reference_q - state[4]).clamp(-0.35, 0.35)
+        return (target_q - self.default_q - context[..., 1:30]) / self.action_scale
+
+    def idm_input(
+        self,
+        state: FloatingBaseState,
+        aux: dict[str, torch.Tensor],
+        context: torch.Tensor,
+        normalized_context: torch.Tensor,
+    ) -> torch.Tensor:
+        """State, clipped next-reference target, and physical context for the residual IDM."""
+        frames = aux["f"]
+        next_frames = torch.minimum(frames + 1, self.motion.clip_end[self.motion.clip_id[frames]])
+        reference_q = self.motion.q[next_frames]
+        target_q = state[4] + (reference_q - state[4]).clamp(-0.35, 0.35)
+        gravity = -state[1][..., 2, :]
+        return torch.cat(
+            (
+                gravity,
+                state[4],
+                state[5],
+                target_q,
+                self.motion.qd[next_frames],
+                normalized_context,
+            ),
+            dim=-1,
         )
 
     def valid_imagination_start(

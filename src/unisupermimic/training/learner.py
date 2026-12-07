@@ -8,6 +8,7 @@ publishes transitions, and optionally the actor.
 
 from __future__ import annotations
 
+import copy
 import math
 import random
 import time
@@ -21,6 +22,7 @@ import numpy as np
 import torch
 import torch.nn as nn
 from torch.optim.swa_utils import AveragedModel, get_ema_multi_avg_fn
+from torch.utils.checkpoint import checkpoint
 
 from unisupermimic.config import RunConfig, SuperMimicConfig
 from unisupermimic.contracts import (
@@ -46,15 +48,37 @@ from unisupermimic.contracts import (
 from unisupermimic.contracts.codec import (
     StateCodec,
     state_batch_size,
+    state_detach,
+    state_grad,
+    state_index,
+    state_leaves,
+    state_retain_grad,
     state_rollout,
     state_slice,
     state_stack,
     state_stack_dim,
+    state_tensors,
 )
 from unisupermimic.inference import ObservationHistory
 from unisupermimic.joint_attention import JointAttentionConfig
-from unisupermimic.models.networks import Critic, JointTokenPolicy, Policy, WorldModel, run_mlp
+from unisupermimic.models.networks import (
+    Critic,
+    FactoredCritic,
+    InverseDynamicsPrior,
+    JointTokenPolicy,
+    Policy,
+    RunningNorm,
+    WorldModel,
+    run_mlp,
+)
 from unisupermimic.models.optim import MuonAdam
+from unisupermimic.training.fidelity import (
+    cap_action_gradients,
+    failure_targets,
+    priority_probabilities,
+    real_value_targets,
+    value_quantile_bins,
+)
 from unisupermimic.training.graphs import (
     CapturedUpdate,
     ReplayGuard,
@@ -301,6 +325,10 @@ class SuperMimicLearner:
             )
         self.env = env
         self.config = config
+        if config.sobolev_weight:
+            import torch._functorch.config as functorch_config
+
+            functorch_config.donated_buffer = False
         self.checkpoint_dir = Path(checkpoint_dir)
         self.env_device = torch.device(env.device)
         self.device = self.env_device if device is None else torch.device(device)
@@ -314,6 +342,28 @@ class SuperMimicLearner:
         # default to ``None`` / ``"auto"`` and follow this; an explicit request on any other
         # device is a configuration error.
         self._cuda_graphs: bool = self.device.type == "cuda"
+        self._fidelity_policy = any(
+            (
+                config.activation_checkpointing,
+                config.median_grad_cap > 0.0,
+                config.prioritized_starts,
+                config.sobolev_weight > 0.0,
+            )
+        )
+        self._fidelity_critic = any(
+            (
+                config.factored_critic,
+                config.critic_replay_slots > 1,
+                config.critic_target_tau > 0.0,
+                config.failure_weight > 0.0,
+                config.real_value_weight > 0.0,
+                config.sobolev_weight > 0.0,
+            )
+        )
+        if self._fidelity_policy and config.policy_graph:
+            raise ValueError("first-order policy options require policy_graph=false")
+        if self._fidelity_critic and config.critic_update == "graph":
+            raise ValueError("first-order critic options require critic_update=eager")
 
         def follow_device(requested: bool | None, name: str) -> bool:
             """Resolve a tri-state graph switch against the device."""
@@ -333,7 +383,9 @@ class SuperMimicLearner:
                 f"got {self.device}"
             )
         self._wm_graph_enabled = follow_device(config.wm_graph, "wm_graph")
-        self._pi_graph_enabled = follow_device(config.policy_graph, "policy_graph")
+        self._pi_graph_enabled = (
+            follow_device(config.policy_graph, "policy_graph") and not self._fidelity_policy
+        )
         self._opt_graph_enabled = follow_device(config.optimizer_graph, "optimizer_graph")
         if config.optimizer_graph and (
             config.wm_opt != "muon"
@@ -447,12 +499,20 @@ class SuperMimicLearner:
         self.actor_module = cast(nn.Module, actor).to(self.device)
         # An actor with input normalizers defines ``update_normalizers``; bound once.
         self._update_actor_normalizers = getattr(self.actor, "update_normalizers", None)
-        self.critic = Critic(
+        critic_class = FactoredCritic if config.factored_critic else Critic
+        self.critic = critic_class(
             self._critic_input_dim(),
             config.critic_hidden,
             amp_dtype=config.amp_dtype,
             no_sync=config.no_sync,
         ).to(self.device)
+        if isinstance(self.critic, FactoredCritic):
+            self.critic.max_value = self.mdp.max_step_reward / (1.0 - config.gamma)
+        self.target_critic = (
+            copy.deepcopy(self.critic).requires_grad_(False)
+            if config.critic_target_tau > 0.0
+            else None
+        )
         initial_info = self._state_info()
         validate_record(initial_info, self._state_schema, f"state.info['{STATE_KEY}']")
         # The episode clock is the environment's when its records carry ``ep_step``,
@@ -518,7 +578,10 @@ class SuperMimicLearner:
         # Anywhere but a CUDA device ``auto`` / ``graph`` resolve to the eager loop (``graph``
         # off CUDA is rejected above), so the training semantics are the same on every device.
         self._critic_graph_enabled = (
-            config.critic_update in ("auto", "graph") and not config.no_critic and self._cuda_graphs
+            config.critic_update in ("auto", "graph")
+            and not config.no_critic
+            and not self._fidelity_critic
+            and self._cuda_graphs
         )
         self._critic_graph_state: _CriticGraph | None = None
         self._critic_replay = ReplayGuard()
@@ -540,6 +603,36 @@ class SuperMimicLearner:
         self._v_std = torch.ones((), device=self.device)
         self._v_ema = 0.01
         self._v_init = False
+        self._state_norm = RunningNorm(self.codec.state_dim, no_sync=config.no_sync).to(self.device)
+        self._critic_fifo: list[tuple[torch.Tensor, torch.Tensor]] = []
+        self._priority_gradient_ema = torch.ones(config.priority_bins, device=self.device)
+        self._priority_updates = 0
+        self._rollout_action_grad_sq: torch.Tensor | None = None
+        self._last_wm_window: dict[str, torch.Tensor] | None = None
+        self.idm: InverseDynamicsPrior | None = None
+        self.opt_idm: torch.optim.Optimizer | None = None
+        self._idm_loss = torch.zeros((), device=self.device)
+        if config.idm_prior:
+            idm_input = getattr(self.mdp, "idm_input", None)
+            idm_action = getattr(self.mdp, "idm_kinematic_action", None)
+            if idm_input is None or idm_action is None:
+                raise TypeError("idm_prior requires MDP.idm_input and idm_kinematic_action")
+            with torch.no_grad():
+                context = initial_info.get("xi")
+                if context is None:
+                    raise ValueError("idm_prior requires a context-bearing task")
+                sample = idm_input(
+                    self.codec.unflatten(initial_info["s"]),
+                    _aux_of(initial_info, self._aux_names),
+                    context,
+                    self.mdp.normalize_context(context),
+                )
+            self.idm = InverseDynamicsPrior(
+                int(sample.shape[-1]), self.codec.action_dim, no_sync=config.no_sync
+            ).to(self.device)
+            self.opt_idm = torch.optim.Adam(
+                self.idm.parameters(), lr=config.idm_lr, fused=fused_adam
+            )
 
         self.buffer = ReplayBuffer(
             config.buffer_steps, env.num_envs, self.device, replay_schema(self.mdp)
@@ -573,9 +666,13 @@ class SuperMimicLearner:
             self._dev_unit = torch.tensor([1.0, 0.0], dtype=torch.float64, device=self.device)
         self._wm_rollout_fn = self._compile(self._wm_rollout)
         self._wm_err_fn = self._compile(self._wm_err)
-        self._imag_step_fn = self._compile(self._imag_step)
+        self._imag_step_fn = (
+            self._imag_step if config.activation_checkpointing else self._compile(self._imag_step)
+        )
         self._reward_term_fn = self._compile(self._reward_term)
-        self._critic_input_fn = self._compile(self._critic_input)
+        self._critic_input_fn = (
+            self._critic_input if config.sobolev_weight else self._compile(self._critic_input)
+        )
         # Compiled like the update helpers: unflattening the sampled states is a few
         # dozen eager launches per iteration (the rotation conversion), one fused kernel
         # here.
@@ -710,12 +807,18 @@ class SuperMimicLearner:
 
     def _wm_err(
         self, predicted: tuple[torch.Tensor, ...], next_states: torch.Tensor, mask: torch.Tensor
-    ) -> tuple[torch.Tensor, torch.Tensor]:
-        """The scaled, masked window loss and the last step's error."""
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        """The window loss, last-step error, and per-trajectory eight-frame error."""
         std = torch.maximum(self.wm.inc_norm.std(), self.err_floor)
         error = (self.codec.error(predicted, self.codec.unflatten(next_states)) / std) ** 2
         error = error.mean(-1)
-        return (error * mask).sum() / next_states.shape[0], error[:, -1]
+        trajectory = (error * mask).sum(dim=1) / mask.sum(dim=1).clamp(min=1.0)
+        return (error * mask).sum() / next_states.shape[0], error[:, -1], trajectory
+
+    def _accumulate_action_gradient(self, gradient: torch.Tensor) -> None:
+        """Collect uncapped per-row action-gradient norms for prioritized starts."""
+        if self._rollout_action_grad_sq is not None:
+            self._rollout_action_grad_sq.add_(gradient.detach().square().sum(dim=-1))
 
     def _imag_step(
         self,
@@ -732,7 +835,19 @@ class SuperMimicLearner:
         A task whose ``advance_aux`` reads the imagined step receives the landing
         state and the action that led there.
         """
-        action = self.actor(obs_hist, goal)
+        if self.config.activation_checkpointing and torch.is_grad_enabled():
+            action = checkpoint(
+                self.actor,
+                obs_hist,
+                goal,
+                use_reentrant=False,
+                preserve_rng_state=False,
+            )
+        else:
+            action = self.actor(obs_hist, goal)
+        action = cap_action_gradients(cast(torch.Tensor, action), self.config.median_grad_cap)
+        if self.config.prioritized_starts and action.requires_grad:
+            action.register_hook(self._accumulate_action_gradient)
         next_state = self.wm.step(state, cast(torch.Tensor, action), normalized_context)
         if self._aux_step:
             advance = cast("Callable[..., Aux]", self.mdp.advance_aux)
@@ -776,11 +891,14 @@ class SuperMimicLearner:
     ) -> tuple[torch.Tensor, torch.Tensor]:
         """``_reward_term`` in ROCm-safe chunks, otherwise in one call."""
         size = next(iter(aux.values())).shape[0] if aux else state_batch_size(state)
-        if not _SAFE_GEOMETRY_BATCH or size <= _SAFE_GEOMETRY_BATCH:
+        chunk_size = (
+            getattr(getattr(self, "config", None), "geometry_batch", 0) or _SAFE_GEOMETRY_BATCH
+        )
+        if not chunk_size or size <= chunk_size:
             return self._reward_term_fn(state, aux, action, previous_action)
         reward_parts, done_parts = [], []
-        for start in range(0, size, _SAFE_GEOMETRY_BATCH):
-            stop = start + _SAFE_GEOMETRY_BATCH
+        for start in range(0, size, chunk_size):
+            stop = start + chunk_size
             reward, done = self._reward_term_fn(
                 state_slice(state, start, stop),
                 {name: value[start:stop] for name, value in aux.items()},
@@ -799,11 +917,14 @@ class SuperMimicLearner:
     ) -> torch.Tensor:
         """``_critic_input`` in ROCm-safe chunks, otherwise in one call."""
         size = next(iter(aux.values())).shape[0] if aux else state_batch_size(state)
-        if not _SAFE_GEOMETRY_BATCH or size <= _SAFE_GEOMETRY_BATCH:
+        chunk_size = (
+            getattr(getattr(self, "config", None), "geometry_batch", 0) or _SAFE_GEOMETRY_BATCH
+        )
+        if not chunk_size or size <= chunk_size:
             return self._critic_input_fn(state, aux, normalized_context)
         parts = []
-        for start in range(0, size, _SAFE_GEOMETRY_BATCH):
-            stop = start + _SAFE_GEOMETRY_BATCH
+        for start in range(0, size, chunk_size):
+            stop = start + chunk_size
             parts.append(
                 self._critic_input_fn(
                     state_slice(state, start, stop),
@@ -867,6 +988,9 @@ class SuperMimicLearner:
             else:
                 clock = info["ep_step"] if "ep_step" in info else self._ep_step
                 stored = {**transition, "ep_step": clock}
+            if "truncated" not in stored:
+                hard = transition.get("term", torch.zeros_like(transition["done"]))
+                stored = {**stored, "truncated": transition["done"] & ~hard}
             self.buffer.add(stored)
             if self._ep_step is not None:
                 self._ep_step.copy_(torch.where(transition["done"], 0, self._ep_step + 1))
@@ -895,6 +1019,18 @@ class SuperMimicLearner:
         if self._update_actor_normalizers is not None:
             self._update_actor_normalizers(obs, goal)
         action = self.actor(self.obs_hist, goal)
+        if self.idm is not None and self.iteration < self.config.idm_steps:
+            context = info.get("xi")
+            assert context is not None
+            normalized = self.mdp.normalize_context(context)
+            residual_input = cast(Any, self.mdp).idm_input(state, aux, context, normalized)
+            self.idm.update_normalizer(residual_input)
+            prior = cast(Any, self.mdp).idm_kinematic_action(state, aux, context) + self.idm(
+                residual_input
+            )
+            progress = self.iteration / self.config.idm_steps
+            alpha = 0.5 * (1.0 + math.cos(math.pi * progress))
+            action = action + alpha * prior.detach()
         clip = self.config.action_clip
         if clip is not None:
             action = torch.clamp(action, -clip, clip)
@@ -917,6 +1053,8 @@ class SuperMimicLearner:
         self.wm.in_norm.update(self.wm.inputs(initial, transition["a"], context))
         self.wm.out_norm.update(self.codec.targets(initial, next_state))
         self.wm.inc_norm.update(self.codec.increments(initial, next_state))
+        if self.config.sobolev_weight:
+            self._state_norm.update(transition["s"])
         if self._dev_stats is not None:
             # The same statistics as the appends below, accumulated on the device: no
             # ``float()`` and no host branch, so the host runs on without waiting for the
@@ -978,22 +1116,37 @@ class SuperMimicLearner:
         self._post_step(inputs)
         return ()
 
-    def _wm_loss_grads(self, window: dict[str, torch.Tensor]) -> tuple[torch.Tensor, torch.Tensor]:
+    def _wm_loss_grads(
+        self, window: dict[str, torch.Tensor]
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         """Forward, loss and backward of one window (eager and graph-replayed alike)."""
         predicted = self._wm_rollout_fn(window["s"], window["a"], window.get("xi"))
-        loss, last_error = self._wm_err_fn(predicted, window["s1"], window["mask"])
+        loss, last_error, trajectory_error = self._wm_err_fn(
+            predicted, window["s1"], window["mask"]
+        )
         self.opt_wm.zero_grad(set_to_none=True)
         loss.backward()
-        return loss, last_error
+        return loss, last_error, trajectory_error
 
     def wm_update(self) -> tuple[torch.Tensor, torch.Tensor]:
         """Apply one world-model update; return its loss and last-step error as device scalars."""
-        window = self.buffer.sample_windows(self.config.wm_batch, self.config.wm_window)
+        recent = 96 if self.config.real_value_weight else None
+        window = self.buffer.sample_windows(
+            self.config.wm_batch, self.config.wm_window, recent=recent
+        )
         graph = self._wm_graph
         if graph is None:
-            loss, last_error = self._wm_loss_grads(window)
+            loss, last_error, trajectory_error = self._wm_loss_grads(window)
         else:
-            loss, last_error = graph.step(self._wm_loss_grads, window)
+            loss, last_error, trajectory_error = graph.step(self._wm_loss_grads, window)
+        self._last_wm_window = window
+        if self.config.error_reset_weight:
+            update = getattr(self.env, "update_supermimic_wm_errors", None)
+            if update is None:
+                raise TypeError(
+                    "error_reset_weight requires update_supermimic_wm_errors on the env"
+                )
+            update(window["f"][:, 0], trajectory_error.detach())
         step_graph = self._wm_step_graph
         if step_graph is None:
             self._wm_step()
@@ -1130,6 +1283,61 @@ class SuperMimicLearner:
 
         return concatenate(starts), concatenate(histories)
 
+    def _sample_policy_starts(
+        self, batch_size: int
+    ) -> tuple[dict[str, torch.Tensor], dict[str, torch.Tensor], torch.Tensor, torch.Tensor]:
+        """Sample uniform starts or prioritized candidates with importance weights."""
+        if (
+            not self.config.prioritized_starts
+            or self._priority_updates < self.config.priority_warmup
+        ):
+            start, history = self._sample_valid_starts(batch_size)
+            return (
+                start,
+                history,
+                torch.ones(batch_size, device=self.device),
+                torch.zeros(batch_size, dtype=torch.long, device=self.device),
+            )
+        start, history = self._sample_valid_starts(4 * batch_size)
+        with torch.no_grad():
+            context = start.get("xi")
+            normalized = None if context is None else self.mdp.normalize_context(context)
+            features = self._batched_critic_input(
+                self.codec.unflatten(start["s"]), _aux_of(start, self._aux_names), normalized
+            )
+            bins = value_quantile_bins(self.critic(features), self.config.priority_bins)
+            probabilities = priority_probabilities(
+                self._priority_gradient_ema, self.config.priority_uniform
+            )
+            indices = torch.multinomial(probabilities[bins], batch_size, replacement=False)
+        weights = probabilities[bins[indices]].pow(-self.config.priority_beta)
+        weights = weights / weights.mean()
+        return (
+            {key: value[indices] for key, value in start.items()},
+            {key: value[indices] for key, value in history.items()},
+            weights.detach(),
+            bins[indices],
+        )
+
+    def _update_priority_gradient_ema(self, bins: torch.Tensor, norms: torch.Tensor) -> None:
+        """Fold one rollout's median-capped action-gradient norms into value bins."""
+        if not self.config.prioritized_starts:
+            return
+        bins = bins.long()
+        sums = torch.zeros_like(self._priority_gradient_ema).scatter_add_(0, bins, norms.detach())
+        counts = torch.zeros_like(self._priority_gradient_ema).scatter_add_(
+            0, bins, torch.ones_like(norms)
+        )
+        means = sums / counts.clamp(min=1.0)
+        self._priority_gradient_ema.copy_(
+            torch.where(
+                counts > 0,
+                0.9 * self._priority_gradient_ema + 0.1 * means,
+                self._priority_gradient_ema,
+            )
+        )
+        self._priority_updates += 1
+
     def _start_valid(self, start: dict[str, torch.Tensor]) -> torch.Tensor:
         """Whether a rollout of ``horizon`` steps may start at each sampled state."""
         return self.mdp.valid_imagination_start(
@@ -1147,6 +1355,7 @@ class SuperMimicLearner:
         v_std: torch.Tensor,
         set_to_none: bool,
         capturable: bool,
+        importance_weights: torch.Tensor | None = None,
     ) -> tuple[Any, ...]:
         """Imagination rollout, policy objective and its backward.
 
@@ -1172,6 +1381,16 @@ class SuperMimicLearner:
         batch_size = self.config.pi_batch
         goal = self.mdp.goal(state, aux)
         initial_state = state
+        self._rollout_action_grad_sq = (
+            torch.zeros(batch_size, device=self.device) if self.config.prioritized_starts else None
+        )
+        self._sobolev_adjoints = None
+        self._sobolev_survival = None
+        self._rollout_weights = (
+            torch.ones(batch_size, device=self.device)
+            if importance_weights is None
+            else importance_weights
+        )
         states, actions, previous_actions, all_aux = [], [], [], []
         for _ in range(self.config.horizon):
             if uses_previous:
@@ -1227,9 +1446,17 @@ class SuperMimicLearner:
             objective = objective + (self.config.gamma**self.config.horizon) * survival * (
                 bootstrap * v_std + v_mean
             )
-        loss = -objective.mean()
+        loss = -(objective * self._rollout_weights).mean()
+        if self.config.sobolev_weight:
+            for imagined in states[:-1]:
+                state_retain_grad(imagined)
         self.opt_pi.zero_grad(set_to_none=set_to_none)
         loss.backward()
+        if self.config.sobolev_weight:
+            self._sobolev_adjoints = state_stack(
+                [state_detach(state_grad(imagined)) for imagined in states[:-1]]
+            )
+            self._sobolev_survival = continuation[:-1].detach().flatten()
         return (
             loss,
             initial_state,
@@ -1302,7 +1529,9 @@ class SuperMimicLearner:
 
         ``(policy loss, value loss, imagined reward, policy gradient norm, imagined survival)``.
         """
-        start, history = self._sample_valid_starts(self.config.pi_batch)
+        start, history, importance_weights, priority_bins = self._sample_policy_starts(
+            self.config.pi_batch
+        )
         context = start.get("xi")
         normalized_context = None if context is None else self.mdp.normalize_context(context)
         batch_size = self.config.pi_batch
@@ -1328,6 +1557,7 @@ class SuperMimicLearner:
                     self._v_std,
                     set_to_none=True,
                     capturable=False,
+                    importance_weights=importance_weights,
                 )
             else:
                 # ``_v_mean`` / ``_v_std`` are rebound every iteration by the critic
@@ -1362,6 +1592,9 @@ class SuperMimicLearner:
         finally:
             _set_requires_grad(self.wm, True)
             _set_requires_grad(self.critic, True)
+        if self._rollout_action_grad_sq is not None:
+            self._update_priority_gradient_ema(priority_bins, self._rollout_action_grad_sq.sqrt())
+        self._rollout_action_grad_sq = None
 
         value_loss = torch.zeros((), device=self.device)
         if not self.config.no_critic:
@@ -1419,7 +1652,15 @@ class SuperMimicLearner:
             minibatch_size = num_samples // self.config.critic_minibatches
             if minibatch_size == 0:
                 raise ValueError("critic_minibatches exceeds the number of imagined transitions")
-            if self._critic_graph_enabled:
+            if self._fidelity_critic:
+                value_loss = self._fit_fidelity_critic(
+                    flat_input,
+                    flat_targets,
+                    critic_states,
+                    critic_aux,
+                    critic_context,
+                )
+            elif self._critic_graph_enabled:
                 value_loss = self._critic_train_graph(flat_input, flat_targets, num_samples)
             else:
                 for _ in range(self.config.critic_epochs):
@@ -1433,6 +1674,9 @@ class SuperMimicLearner:
                         value_loss.backward()
                         nn.utils.clip_grad_norm_(self.critic.parameters(), 1.0)
                         self.opt_v.step()
+            self._update_target_critic()
+        if self.idm is not None and self.iteration < self.config.idm_steps:
+            self._idm_update()
 
         imagined_reward = (reward_sum / self.config.horizon / self.mdp.max_step_reward).mean()
         return (
@@ -1442,6 +1686,261 @@ class SuperMimicLearner:
             grad_norm.detach(),
             survival.mean().detach(),
         )
+
+    def _real_value_batch(self) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor] | None:
+        """Build physical TD targets from the world model's recent real window."""
+        if not self.config.real_value_weight:
+            return None
+        if self._last_wm_window is None:
+            raise RuntimeError("real-value TD requires a world-model window first")
+        window = self._last_wm_window
+        length = self.config.real_value_window
+        if window["r"].shape[1] != length:
+            raise ValueError("real_value_window must equal wm_window in this training path")
+        with torch.no_grad():
+            initial = self.codec.unflatten(window["s"][:, 0])
+            initial_aux = {name: window[name][:, 0] for name in self._aux_names}
+            context = window.get("xi")
+            initial_context = None if context is None else context[:, 0]
+            initial_input = self._batched_critic_input(
+                initial,
+                initial_aux,
+                None if initial_context is None else self.mdp.normalize_context(initial_context),
+            )
+            last = self.codec.unflatten(window["s1"][:, -1])
+            last_aux = {name: window[name][:, -1] for name in self._aux_names}
+            last_aux = dict(self.mdp.advance_aux(last_aux))
+            last_context = None if context is None else context[:, -1]
+            last_input = self._batched_critic_input(
+                last,
+                last_aux,
+                None if last_context is None else self.mdp.normalize_context(last_context),
+            )
+            critic = self.target_critic or self.critic
+            bootstrap = critic(last_input)
+            truncated = window["truncated"]
+            hard = window["done"] & ~truncated
+            target = real_value_targets(
+                window["r"] * window["mask"],
+                hard,
+                bootstrap,
+                self.config.gamma,
+            )
+            valid = ~truncated.any(dim=1)
+        return initial_input, target, valid
+
+    def _failure_batch(self) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor] | None:
+        """Build discounted real failure targets over sixteen-step windows."""
+        if not self.config.failure_weight:
+            return None
+        window = self.buffer.sample_windows(
+            self.config.wm_batch, self.config.failure_window, recent=192
+        )
+        with torch.no_grad():
+            inputs = []
+            context = window.get("xi")
+            for index in range(self.config.failure_window):
+                normalized = (
+                    None if context is None else self.mdp.normalize_context(context[:, index])
+                )
+                inputs.append(
+                    self._critic_input_fn(
+                        self.codec.unflatten(window["s"][:, index]),
+                        {name: window[name][:, index] for name in self._aux_names},
+                        normalized,
+                    )
+                )
+            last_aux = {name: window[name][:, -1] for name in self._aux_names}
+            last_aux = dict(self.mdp.advance_aux(last_aux))
+            last_context = None if context is None else context[:, -1]
+            last_input = self._critic_input_fn(
+                self.codec.unflatten(window["s1"][:, -1]),
+                last_aux,
+                None if last_context is None else self.mdp.normalize_context(last_context),
+            )
+            critic = self.target_critic or self.critic
+            if not isinstance(critic, FactoredCritic):
+                raise TypeError("failure training requires FactoredCritic")
+            _, bootstrap = critic.heads(last_input)
+            truncated = window["truncated"]
+            hard = window["done"] & ~truncated
+            target, valid_window = failure_targets(
+                hard, truncated, bootstrap, self.config.failure_gamma
+            )
+            valid = valid_window.unsqueeze(1) & window["mask"].bool()
+        return torch.stack(inputs, dim=1), target, valid
+
+    def _prepare_sobolev(
+        self,
+        critic_states: Any,
+        critic_aux: Aux,
+        critic_context: torch.Tensor | None,
+    ) -> tuple[Any, Aux, torch.Tensor | None, Any, list[torch.Tensor]] | None:
+        """Select a capped adjoint minibatch and detach its states for second-order differentiation."""
+        if not self.config.sobolev_weight:
+            return None
+        if self._sobolev_adjoints is None or self._sobolev_survival is None:
+            raise RuntimeError("Sobolev training needs adjoints from the policy backward")
+        valid = (self._sobolev_survival >= self.config.sobolev_min_survival).nonzero().squeeze(-1)
+        if valid.numel() == 0:
+            return None
+        if valid.numel() > self.config.sobolev_cap:
+            order = torch.randperm(valid.numel(), device=self.device)[: self.config.sobolev_cap]
+            valid = valid[order]
+        batch_size = self.config.pi_batch
+        states = state_detach(state_index(critic_states, valid + batch_size), requires_grad=True)
+        aux = {name: value[valid + batch_size] for name, value in critic_aux.items()}
+        context = None if critic_context is None else critic_context[valid + batch_size]
+        adjoints = state_index(self._sobolev_adjoints, valid)
+        horizon = self.config.horizon
+        times = (
+            torch.arange(1, horizon, device=self.device)
+            .unsqueeze(1)
+            .expand(horizon - 1, batch_size)
+            .flatten()[valid]
+        )
+        weights = self._rollout_weights.unsqueeze(0).expand(horizon - 1, -1).flatten()[valid]
+        survival = self._sobolev_survival[valid]
+        denominator = self.config.gamma ** times.float() * survival * weights
+        factor = -batch_size / denominator.clamp(min=1e-6)
+        target = tuple(
+            tensor * factor.reshape((-1,) + (1,) * (tensor.ndim - 1))
+            for tensor in state_tensors(adjoints)
+        )
+        std = self._state_norm.std()
+        joints = self.codec.action_dim
+        scales = [
+            std[:3],
+            std[3:7].mean().expand(3, 3),
+            std[7:10],
+            std[10:13],
+            std[13 : 13 + joints],
+            std[13 + joints :],
+        ]
+        return states, aux, context, target, [value.detach() for value in scales]
+
+    def _sobolev_loss(self, prepared) -> torch.Tensor:
+        """Align physical-state value Jacobians with the policy rollout adjoints."""
+        states, aux, context, target, scales = prepared
+        features = self._batched_critic_input(states, aux, context)
+        value = self.critic(features)
+        inputs = state_leaves(states)
+        gradients = torch.autograd.grad(
+            value.sum(), inputs, create_graph=True, retain_graph=True, allow_unused=True
+        )
+        gradients = [
+            torch.zeros_like(input_value) if gradient is None else gradient
+            for input_value, gradient in zip(inputs, gradients, strict=True)
+        ]
+        losses = [
+            ((gradient - target_value) * scale).square().mean()
+            for gradient, target_value, scale in zip(
+                gradients, state_tensors(target), scales, strict=True
+            )
+        ]
+        return torch.stack(losses).mean()
+
+    def _fit_fidelity_critic(
+        self,
+        flat_input: torch.Tensor,
+        flat_targets: torch.Tensor,
+        critic_states: Any,
+        critic_aux: Aux,
+        critic_context: torch.Tensor | None,
+    ) -> torch.Tensor:
+        """Fit imagined GAE, real TD, failure, and Sobolev losses with FIFO replay."""
+        self._critic_fifo.append((flat_input.detach(), flat_targets.detach()))
+        self._critic_fifo = self._critic_fifo[-self.config.critic_replay_slots :]
+        replay_input = torch.cat([item[0] for item in self._critic_fifo])
+        replay_targets = torch.cat([item[1] for item in self._critic_fifo])
+        real = self._real_value_batch()
+        failure = self._failure_batch()
+        sobolev = self._prepare_sobolev(critic_states, critic_aux, critic_context)
+        count = replay_input.shape[0]
+        minibatch_size = count // self.config.critic_minibatches
+        if minibatch_size == 0:
+            raise ValueError("critic_minibatches exceeds the replay transitions")
+        value_loss = torch.zeros((), device=self.device)
+        for _ in range(self.config.critic_epochs):
+            permutation = torch.randperm(count, device=self.device)
+            for index in range(self.config.critic_minibatches):
+                indices = permutation[index * minibatch_size : (index + 1) * minibatch_size]
+                imagined_loss = (
+                    (self.critic(replay_input[indices]) - replay_targets[indices]) ** 2
+                ).mean()
+                value_loss = imagined_loss
+                if real is not None:
+                    real_input, real_target, real_valid = real
+                    picked = torch.randint(
+                        real_input.shape[0], (minibatch_size,), device=self.device
+                    )
+                    real_loss = (
+                        (self.critic(real_input[picked]) - real_target[picked]).square()
+                        * real_valid[picked]
+                    ).sum() / real_valid[picked].sum().clamp(min=1.0)
+                    value_loss = value_loss + self.config.real_value_weight * real_loss
+                if failure is not None:
+                    failure_input, failure_target, failure_valid = failure
+                    failure_samples = min(minibatch_size, self.config.wm_batch)
+                    picked = torch.randint(
+                        failure_input.shape[0], (failure_samples,), device=self.device
+                    )
+                    if not isinstance(self.critic, FactoredCritic):
+                        raise TypeError("failure training requires FactoredCritic")
+                    logits = self.critic.logits(failure_input[picked])[..., 1]
+                    valid = failure_valid[picked]
+                    failure_loss = (
+                        torch.nn.functional.binary_cross_entropy_with_logits(
+                            logits, failure_target[picked], reduction="none"
+                        )
+                        * valid
+                    ).sum() / valid.sum().clamp(min=1.0)
+                    value_loss = value_loss + self.config.failure_weight * failure_loss
+                if sobolev is not None and index == 0:
+                    value_loss = value_loss + self.config.sobolev_weight * self._sobolev_loss(
+                        sobolev
+                    )
+                self.opt_v.zero_grad(set_to_none=True)
+                value_loss.backward()
+                nn.utils.clip_grad_norm_(self.critic.parameters(), 1.0)
+                self.opt_v.step()
+        return value_loss.detach()
+
+    @torch.no_grad()
+    def _update_target_critic(self) -> None:
+        """Polyak-update the target critic and synchronize its input normalizer."""
+        if self.target_critic is None:
+            return
+        tau = self.config.critic_target_tau
+        for target, live in zip(
+            [*self.target_critic.parameters(), *self.target_critic.buffers()],
+            [*self.critic.parameters(), *self.critic.buffers()],
+            strict=True,
+        ):
+            if target.is_floating_point():
+                target.lerp_(live, tau)
+            else:
+                target.copy_(live)
+
+    def _idm_update(self) -> None:
+        """Fit the vanishing residual inverse-dynamics prior on recent real actions."""
+        if self.idm is None or self.opt_idm is None:
+            return
+        window = self.buffer.sample_windows(self.config.wm_batch, 1, recent=self.config.idm_window)
+        with torch.no_grad():
+            state = self.codec.unflatten(window["s"][:, 0])
+            aux = {name: window[name][:, 0] for name in self._aux_names}
+            context = window["xi"][:, 0]
+            normalized = self.mdp.normalize_context(context)
+            inputs = cast(Any, self.mdp).idm_input(state, aux, context, normalized)
+            base = cast(Any, self.mdp).idm_kinematic_action(state, aux, context)
+            target = (window["a"][:, 0] - base).clamp(-2.0, 2.0)
+        loss = (self.idm(inputs) - target).square().mean()
+        self.opt_idm.zero_grad(set_to_none=True)
+        loss.backward()
+        nn.utils.clip_grad_norm_(self.idm.parameters(), 1.0)
+        self.opt_idm.step()
+        self._idm_loss = loss.detach()
 
     @torch.no_grad()
     def _update_ema(self) -> None:
@@ -1662,11 +2161,15 @@ class SuperMimicLearner:
         """Return the learning rate of ``iteration`` under the configured schedule."""
         if self.config.lr_schedule == "constant":
             return self.config.lr
+        minimum = self.config.lr_min if self.config.lr_min is not None else self.config.lr * 0.03
+        if iteration < self.config.lr_anneal_start:
+            return self.config.lr
         if iteration >= self.config.lr_decay_iters:
-            return self.config.lr * 0.03
-        return self.config.lr * (
-            0.03 + 0.97 * 0.5 * (1 + math.cos(math.pi * iteration / self.config.lr_decay_iters))
-        )
+            return minimum
+        span = self.config.lr_decay_iters - self.config.lr_anneal_start
+        progress = (iteration - self.config.lr_anneal_start) / span
+        ratio = minimum / self.config.lr
+        return self.config.lr * (ratio + (1.0 - ratio) * 0.5 * (1 + math.cos(math.pi * progress)))
 
     def _set_learning_rates(self, learning_rate: float) -> None:
         """Write the iteration's learning rate to every optimizer."""
@@ -1694,6 +2197,10 @@ class SuperMimicLearner:
         }
         if self.pi_avg is not None:
             models["policy_live"] = self.actor_module.state_dict()
+        if self.target_critic is not None:
+            models["target_critic"] = self.target_critic.state_dict()
+        if self.idm is not None:
+            models["idm"] = self.idm.state_dict()
         state: dict[str, Any] = {
             "format": CHECKPOINT_FORMAT,
             "algorithm": ALGORITHM,
@@ -1711,11 +2218,20 @@ class SuperMimicLearner:
             "ema_updates": self._ema_updates,
             "saved_at": time.strftime("%Y-%m-%d %H:%M:%S"),
         }
-        if optimizers and isinstance(self.config, JointAttentionConfig):
+        if self._fidelity_policy or self._fidelity_critic or self.config.idm_prior:
+            state["priority_gradient_ema"] = self._priority_gradient_ema
+            state["priority_updates"] = self._priority_updates
+            state["state_norm"] = self._state_norm.state_dict()
+        if optimizers and (
+            isinstance(self.config, JointAttentionConfig)
+            or self._fidelity_policy
+            or self._fidelity_critic
+            or self.config.idm_prior
+        ):
             state["rng_state"] = _capture_rng_state()
             if self.pi_avg is not None:
                 state["pi_avg_n_averaged"] = self.pi_avg.n_averaged
-            if self.config.checkpoint_replay:
+            if isinstance(self.config, JointAttentionConfig) and self.config.checkpoint_replay:
                 state["replay"] = {
                     "steps": self.buffer.steps,
                     "num_envs": self.buffer.num_envs,
@@ -1729,6 +2245,8 @@ class SuperMimicLearner:
                 "policy": self.opt_pi.state_dict(),
                 "critic": self.opt_v.state_dict(),
             }
+            if self.opt_idm is not None:
+                state["optimizers"]["idm"] = self.opt_idm.state_dict()
         return state
 
     def load_state_dict(self, state: Mapping[str, Any]) -> None:
@@ -1786,10 +2304,16 @@ class SuperMimicLearner:
         if self.pi_avg is not None:
             self.pi_avg.module.load_state_dict(models["policy"])
         self.critic.load_state_dict(models["critic"])
+        if self.target_critic is not None:
+            self.target_critic.load_state_dict(models["target_critic"])
+        if self.idm is not None:
+            self.idm.load_state_dict(models["idm"])
         optimizers = state["optimizers"]
         self.opt_wm.load_state_dict(optimizers["world_model"])
         self.opt_pi.load_state_dict(optimizers["policy"])
         self.opt_v.load_state_dict(optimizers["critic"])
+        if self.opt_idm is not None:
+            self.opt_idm.load_state_dict(optimizers["idm"])
         if self._critic_graph_enabled:
             # ``Optimizer.load_state_dict`` installs the saved param groups wholesale. A
             # checkpoint from the eager critic loop (or from before the graph existed)
@@ -1809,6 +2333,11 @@ class SuperMimicLearner:
         self._v_std = scale["std"].to(self.device)
         self._v_init = bool(scale["initialized"])
         self._ema_updates = int(state["ema_updates"])
+        if "priority_gradient_ema" in state:
+            self._priority_gradient_ema.copy_(state["priority_gradient_ema"])
+            self._priority_updates = int(state["priority_updates"])
+            self._state_norm.load_state_dict(state["state_norm"])
+        self._critic_fifo.clear()
         self.iteration = int(state["iteration"])
         self.wall_time = float(state["wall_time"])
         self.sim_steps = int(state["sim_steps"])
@@ -1962,9 +2491,13 @@ class SuperMimicLearner:
         )
         sink.on_status("Warming up...")
         try:
-            # Start training as soon as the buffer holds one observation history, one
-            # world-model window and the configured warm-up steps.
-            required_steps = max(config.warmup_steps, self.mdp.history_length, config.wm_window)
+            # Start training as soon as the buffer holds every real/imagined window.
+            required_steps = max(
+                config.warmup_steps,
+                self.mdp.history_length,
+                config.wm_window,
+                config.failure_window if config.failure_weight else 0,
+            )
             if self.buffer.size < required_steps:
                 self.collect(required_steps - self.buffer.size)
             percent = self.buffer.size / max(config.buffer_steps, 1) * 100
@@ -2206,6 +2739,10 @@ class SuperMimicLearner:
                         f"Exams active: {self._exam_rows}/{self.env.num_envs} worlds, "
                         f"imagination exam share {self._exam_share:.3f}"
                     )
+                if self.idm is not None and iteration == self.config.idm_steps:
+                    self.iteration = iteration
+                    if self._collect_act_graph is not None:
+                        self._collect_act_graph.reset()
                 iteration_start = time.time()
                 learning_rate = self.lr_at(iteration)
                 self._set_learning_rates(learning_rate)

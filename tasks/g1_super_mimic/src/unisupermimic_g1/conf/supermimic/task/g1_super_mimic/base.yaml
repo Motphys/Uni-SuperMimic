@@ -105,6 +105,9 @@ env:
       goal_frames: 10
       history_length: 10
       wm_structured: true
+      wm_accel: false
+      representation: gencoord
+      error_reset_weight: 0.0
       context_dim: 33
       w_amp: 0.0
       amp_tol: 0.02

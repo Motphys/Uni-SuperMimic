@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, ClassVar, cast
+from typing import TYPE_CHECKING, ClassVar, Literal, cast
 
 import numpy as np
 import torch
@@ -27,6 +27,7 @@ from unisupermimic.contracts.codec import FloatingBaseCodec, FloatingBaseState, 
 from unisupermimic.contracts.geometry import mat_to_quat, quat_to_mat, so3_exp
 
 from .kinematics import G1Kinematics
+from .maxcoord import MaxCoordCodec
 from .mdp import (
     MAX_STEP_REWARD,
     MDP,
@@ -58,6 +59,8 @@ def start_bin_probabilities(
     bin_w_avg: torch.Tensor,
     gamma: float,
     update: torch.Tensor | None = None,
+    bin_error: torch.Tensor | None = None,
+    error_weight: float = 0.0,
 ) -> torch.Tensor:
     """Update the past-performance EMA and return the exact bin mixture.
 
@@ -71,7 +74,17 @@ def start_bin_probabilities(
     else:
         delta = 0.001 * update.reshape(())
     bin_w_avg.mul_(1.0 - delta).add_(delta * soft)
-    return 0.5 / bin_G.numel() + 0.4 * soft + 0.1 * bin_w_avg / bin_w_avg.sum()
+    returns = 0.5 / bin_G.numel() + 0.4 * soft + 0.1 * bin_w_avg / bin_w_avg.sum()
+    if error_weight <= 0.0:
+        return returns
+    assert bin_error is not None
+    relative = (bin_error / bin_error.median().clamp(min=1e-8)).clamp(0.2, 5.0)
+    errors = relative / relative.sum()
+    probabilities = (1.0 - error_weight) * returns + error_weight * errors
+    probabilities = torch.nan_to_num(probabilities, nan=0.0, posinf=0.0, neginf=0.0).clamp_min(0.0)
+    uniform = torch.full_like(probabilities, 1.0 / probabilities.numel())
+    total = probabilities.sum()
+    return torch.where(total > 0, probabilities / total, uniform)
 
 
 def sample_start_frames(
@@ -83,6 +96,8 @@ def sample_start_frames(
     rng: ManagerRng,
     update: torch.Tensor | None = None,
     cdf_sampling: bool = False,
+    bin_error: torch.Tensor | None = None,
+    error_weight: float = 0.0,
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """Sample one-second bins and uniformly sample a frame inside each bin.
 
@@ -92,7 +107,14 @@ def sample_start_frames(
     its probability table with host reads, which the fixed-shape reset
     (sampling every step) must avoid.
     """
-    probabilities = start_bin_probabilities(bin_G, bin_w_avg, gamma, update=update)
+    probabilities = start_bin_probabilities(
+        bin_G,
+        bin_w_avg,
+        gamma,
+        update=update,
+        bin_error=bin_error,
+        error_weight=error_weight,
+    )
     if cdf_sampling:
         cdf = torch.cumsum(probabilities, dim=0)
         bins = torch.searchsorted(cdf, rng.random((num_samples,)) * cdf[-1])
@@ -295,6 +317,9 @@ class SuperMimicCommandCfg(CommandTermCfg):
     goal_frames: int = 1
     history_length: int = 10
     wm_structured: bool = False
+    wm_accel: bool = False
+    representation: Literal["gencoord", "maxcoord"] = "gencoord"
+    error_reset_weight: float = 0.0
     context_dim: int = XI_DIM
     w_amp: float = 0.0
     amp_tol: float = 0.02
@@ -332,11 +357,18 @@ class SuperMimicCommand(CommandTerm):
                 f"SuperMimic default joint positions have shape {self.default_q.shape}; "
                 f"expected {(self.num_envs, NUM_J)}"
             )
+        codec = (
+            FloatingBaseCodec(
+                NUM_J, structured=cfg.wm_structured, accel=cfg.wm_accel, dt=CONTROL_DT
+            )
+            if cfg.representation == "gencoord"
+            else MaxCoordCodec(self.kin, cfg.mjcf_path, NUM_J, dt=CONTROL_DT)
+        )
         self.mdp = MDP(
             self.kin,
             self.motion,
             self.default_q[0].clone(),
-            FloatingBaseCodec(NUM_J, structured=cfg.wm_structured, dt=CONTROL_DT),
+            codec,
             RewardCfg(
                 w_amp=cfg.w_amp,
                 amp_tol=cfg.amp_tol,
@@ -423,6 +455,7 @@ class SuperMimicCommand(CommandTerm):
         self.bin_w_avg = torch.full(
             (self.motion.num_bins,), 1.0 / self.motion.num_bins, device=device
         )
+        self.bin_wm_error = torch.ones(self.motion.num_bins, device=device)
         self.last_episode_stats: dict[str, torch.Tensor] = {}
         self._requested_frames: torch.Tensor | None = None
         self._requested_env_ids: torch.Tensor | None = None
@@ -489,6 +522,12 @@ class SuperMimicCommand(CommandTerm):
             raise ValueError("SuperMimicCommandCfg history_length must be positive")
         if not isinstance(cfg.wm_structured, bool):
             raise TypeError("SuperMimicCommandCfg wm_structured must be bool")
+        if not isinstance(cfg.wm_accel, bool):
+            raise TypeError("SuperMimicCommandCfg wm_accel must be bool")
+        if cfg.representation not in ("gencoord", "maxcoord"):
+            raise ValueError("SuperMimic representation must be gencoord or maxcoord")
+        if not 0.0 <= cfg.error_reset_weight <= 1.0:
+            raise ValueError("SuperMimic error_reset_weight must be in [0, 1]")
         if cfg.context_dim != XI_DIM:
             raise ValueError(f"SuperMimic requires context_dim={XI_DIM}")
 
@@ -771,6 +810,8 @@ class SuperMimicCommand(CommandTerm):
                     self._rng,
                     update=reset_mask.any(),
                     cdf_sampling=True,
+                    bin_error=self.bin_wm_error,
+                    error_weight=self.cfg.error_reset_weight,
                 )
                 # Frontier practice: a fixed-ratio Bernoulli share of the
                 # practice rows restarts in a failed clip's frontier window
@@ -795,6 +836,8 @@ class SuperMimicCommand(CommandTerm):
                     self.gamma,
                     rows.numel(),
                     self._rng,
+                    bin_error=self.bin_wm_error,
+                    error_weight=self.cfg.error_reset_weight,
                 )
                 if self._exam_margin and self._frontier_frac > 0.0:
                     frames, bins = self._frontier_override(frames, bins, self.exam_mask[rows])
@@ -936,6 +979,19 @@ class SuperMimicCommand(CommandTerm):
                 self._env.reset_buf,
                 self._fail_ema,
             )
+
+    def update_wm_errors(self, frames: torch.Tensor, errors: torch.Tensor) -> None:
+        """Fold real eight-frame world-model errors into their start-bin EMAs."""
+        bins = self.motion.frame_bin[frames]
+        finite = torch.isfinite(errors)
+        sums = torch.zeros_like(self.bin_wm_error).scatter_add_(
+            0, bins, torch.where(finite, errors, 0.0)
+        )
+        counts = torch.zeros_like(self.bin_wm_error).scatter_add_(0, bins, finite.float())
+        means = sums / counts.clamp(min=1.0)
+        self.bin_wm_error.copy_(
+            torch.where(counts > 0, 0.9 * self.bin_wm_error + 0.1 * means, self.bin_wm_error)
+        )
 
     def refresh_reset(self, reset_mask: torch.Tensor) -> None:
         del reset_mask

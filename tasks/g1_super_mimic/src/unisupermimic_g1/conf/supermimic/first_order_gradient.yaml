@@ -1,0 +1,80 @@
+# First-order-gradient-fidelity experiment on the current BONES-SEED recipe.
+defaults:
+  - config
+  - override task: g1_super_mimic/mjwarp
+  - _self_
+
+algo:
+  seed: 0
+  num_envs: 4096
+  iterations: 8000
+  ckpt_every: 2000
+  log_every: 50
+  utd: 0.4
+  buffer_steps: 1000
+  horizon: 48
+  wm_hidden: [1024, 1024, 1024]
+  policy_hidden: [2048, 1024, 512, 256]
+  critic_hidden: [512, 512, 256]
+  wm_window: 8
+  wm_batches: 5
+  wm_batch: 2048
+  pi_batch: 2048
+  lr: 0.0004
+  lr_schedule: cosine
+  lr_anneal_start: 3200
+  lr_decay_iters: 8000
+  lr_min: 0.0001
+  pi_opt: muon
+  wm_opt: muon
+  pi_ema: 0.995
+  gamma: 0.98
+  lam: 0.95
+  critic_epochs: 4
+  critic_minibatches: 4
+  normalize_values: false
+  activation_checkpointing: true
+  geometry_batch: 8192
+  median_grad_cap: 8.0
+  factored_critic: true
+  critic_replay_slots: 4
+  critic_target_tau: 0.05
+  failure_weight: 0.5
+  failure_gamma: 0.995
+  failure_window: 16
+  real_value_weight: 0.5
+  real_value_window: 8
+  sobolev_weight: 0.0
+  sobolev_min_survival: 0.1
+  sobolev_cap: 4096
+  error_reset_weight: 0.2
+  prioritized_starts: true
+  priority_bins: 32
+  priority_warmup: 100
+  priority_uniform: 0.25
+  priority_beta: 0.5
+  idm_prior: false
+  idm_steps: 2000
+  idm_lr: 0.001
+  idm_window: 192
+  amp: bf16
+  compile: true
+  critic_update: eager
+  wm_graph: false
+  policy_graph: false
+  optimizer_graph: false
+
+training:
+  task_name: G1SuperMimic
+
+env:
+  seed: 0
+  commands:
+    motion:
+      compile: true
+      gamma: 0.98
+      wm_structured: false
+      wm_accel: true
+      representation: gencoord
+      error_reset_weight: 0.2
+      motion_files: [data/library/bones_seed_compact.pt]

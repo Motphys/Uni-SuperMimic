@@ -182,6 +182,10 @@ def main(cfg: DictConfig) -> None:
     run = build_run_config(cfg)
     if learner_config.gamma != float(cfg.env.commands.motion.gamma):
         raise ValueError("SuperMimic requires algo.gamma == env.commands.motion.gamma")
+    if learner_config.error_reset_weight != float(cfg.env.commands.motion.error_reset_weight):
+        raise ValueError(
+            "SuperMimic requires algo.error_reset_weight == env.commands.motion.error_reset_weight"
+        )
     seed_info = apply_configured_training_seed(cfg, torch_runtime=True, cuda=True)
     device = get_default_device()
     bound_device = configure_backend_process_device(str(cfg.training.sim_backend), device)
@@ -256,6 +260,8 @@ def cli() -> None:
     """Select the optional positional recipe before Hydra parses its flags and overrides."""
     if sys.argv[1:2] == ["joint-attention"]:
         sys.argv[1:2] = ["--config-name", "joint_attention"]
+    if sys.argv[1:2] == ["first-order-gradient"]:
+        sys.argv[1:2] = ["--config-name", "first_order_gradient"]
     if "--help" in sys.argv[1:] or "-h" in sys.argv[1:]:
         print("Usage: unisupermimic-train [joint-attention] [Hydra options and overrides]\n")
     hydra_main()

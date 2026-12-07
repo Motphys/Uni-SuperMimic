@@ -135,7 +135,9 @@ class WorldModel(nn.Module):
         self.out_norm = RunningNorm(self.out_dim, eps=1e-4, no_sync=no_sync)
         # Plain state-increment statistics remain the error scale even when the
         # network output changes to velocity increments plus position residuals.
-        self.inc_norm = RunningNorm(self.out_dim, eps=1e-4, no_sync=no_sync)
+        self.inc_norm = RunningNorm(
+            getattr(codec, "error_dim", self.out_dim), eps=1e-4, no_sync=no_sync
+        )
         self.amp_dtype = amp_dtype
 
     @property
@@ -393,6 +395,58 @@ class JointTokenPolicy(nn.Module):
         self.goal_norm.update(goal)
 
 
+class FactoredCritic(nn.Module):
+    """Alive-return and failure-probability heads over privileged state features."""
+
+    def __init__(
+        self,
+        in_dim: int,
+        hidden: Sequence[int] = (512, 512, 256),
+        *,
+        amp_dtype: torch.dtype | None = None,
+        no_sync: bool = False,
+    ):
+        super().__init__()
+        self.net = mlp(in_dim, hidden, 2)
+        self.norm = RunningNorm(in_dim, no_sync=no_sync)
+        self.amp_dtype = amp_dtype
+        self.max_value: float | None = None
+
+    def logits(self, x: torch.Tensor) -> torch.Tensor:
+        return run_mlp(self.net, self.norm(x), self.amp_dtype)
+
+    def heads(self, x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+        logits = self.logits(x)
+        return F.softplus(logits[..., 0]), torch.sigmoid(logits[..., 1])
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        alive, failure = self.heads(x)
+        value = (1.0 - failure) * alive
+        return value if self.max_value is None else value.clamp(max=self.max_value)
+
+    def update_normalizer(self, x: torch.Tensor) -> None:
+        self.norm.update(x)
+
+
+class InverseDynamicsPrior(nn.Module):
+    """Normalized residual inverse-dynamics model with a zero-initialized output."""
+
+    def __init__(self, in_dim: int, action_dim: int, *, no_sync: bool = False):
+        super().__init__()
+        self.net = mlp(in_dim, (512, 256), action_dim)
+        output = self.net[-1]
+        assert isinstance(output, nn.Linear)
+        nn.init.zeros_(output.weight)
+        nn.init.zeros_(output.bias)
+        self.norm = RunningNorm(in_dim, no_sync=no_sync)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return torch.clamp(self.net(self.norm(x)), -2.0, 2.0)
+
+    def update_normalizer(self, x: torch.Tensor) -> None:
+        self.norm.update(x)
+
+
 class Critic(nn.Module):
     """A normalized MLP value function over the task's critic features."""
 
@@ -419,4 +473,14 @@ class Critic(nn.Module):
         self.norm.update(x)
 
 
-__all__ = ["Critic", "JointTokenPolicy", "Policy", "RunningNorm", "WorldModel", "mlp", "run_mlp"]
+__all__ = [
+    "Critic",
+    "FactoredCritic",
+    "InverseDynamicsPrior",
+    "JointTokenPolicy",
+    "Policy",
+    "RunningNorm",
+    "WorldModel",
+    "mlp",
+    "run_mlp",
+]

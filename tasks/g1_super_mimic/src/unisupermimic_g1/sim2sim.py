@@ -26,6 +26,8 @@ SUPERMIMIC_DENYLIST = [
     "env.commands.motion.goal_frames",
     "env.commands.motion.history_length",
     "env.commands.motion.wm_structured",
+    "env.commands.motion.wm_accel",
+    "env.commands.motion.representation",
     "env.commands.motion.context_dim",
     "env.commands.motion.motion_files",
     "env.commands.motion.mjcf_path",
@@ -54,6 +56,8 @@ RESTORE_FIELDS = (
     "env.commands.motion.goal_frames",
     "env.commands.motion.history_length",
     "env.commands.motion.wm_structured",
+    "env.commands.motion.wm_accel",
+    "env.commands.motion.representation",
     *(f"algo.{name}" for name in JointAttentionConfig.shape_fields()),
 )
 
@@ -216,6 +220,17 @@ def _read_snapshot(run_dir: Path) -> dict[str, Any]:
     snapshot = parsed.get("contract_snapshot")
     if not isinstance(snapshot, dict):
         raise _unsupported_snapshot(run_dir, "contract_snapshot is missing or is not a mapping.")
+    snapshot = dict(snapshot)
+    config = parsed.get("config")
+    if isinstance(config, dict):
+        for field in ("env.commands.motion.wm_accel", "env.commands.motion.representation"):
+            if field in snapshot:
+                continue
+            value: Any = config
+            for part in field.split("."):
+                value = value.get(part) if isinstance(value, dict) else None
+            if value is not None:
+                snapshot[field] = value
     return snapshot
 
 

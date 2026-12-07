@@ -39,6 +39,7 @@ def test_dimensions_follow_the_joint_count() -> None:
         "type": "floating_base",
         "num_joints": 3,
         "structured": False,
+        "accel": False,
         "dt": 0.02,
     }
     # Zero joints is a free body: the object part of a task's composite codec.
@@ -50,6 +51,29 @@ def test_dimensions_follow_the_joint_count() -> None:
             FloatingBaseCodec(bad)
     with pytest.raises(ValueError, match="dt must be positive"):
         FloatingBaseCodec(3, dt=0.0)
+
+
+def test_accel_codec_predicts_only_velocity_increments() -> None:
+    codec = FloatingBaseCodec(3, accel=True)
+    batch = state(2, 3)
+    assert codec.increment_dim == 9
+    assert codec.error_dim == 18
+    assert codec.targets(batch, batch).shape == (2, 9)
+    assert codec.increments(batch, batch).shape == (2, 18)
+    stationary = (
+        batch[0],
+        batch[1],
+        torch.zeros_like(batch[2]),
+        torch.zeros_like(batch[3]),
+        batch[4],
+        torch.zeros_like(batch[5]),
+    )
+    reconstructed = codec.integrate(stationary, torch.zeros(2, 9), torch.zeros(2, 3))
+    for actual, expected in zip(reconstructed, stationary, strict=True):
+        torch.testing.assert_close(actual, expected)
+    assert codec.spec()["accel"] is True
+    with pytest.raises(ValueError, match="mutually exclusive"):
+        FloatingBaseCodec(3, structured=True, accel=True)
 
 
 def test_flatten_unflatten_round_trip() -> None:

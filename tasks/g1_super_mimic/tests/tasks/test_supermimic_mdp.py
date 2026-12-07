@@ -148,6 +148,12 @@ def test_motion_resampling_fk_and_bins(library) -> None:
     torch.testing.assert_close(motion.root_w, torch.zeros_like(motion.root_w))
 
 
+def test_advance_aux_clamps_at_each_clip_end(library) -> None:
+    _, _, mdp = library
+    advanced = mdp.advance_aux({"f": torch.tensor([100, 101, 108])})
+    assert advanced["f"].tolist() == [101, 101, 108]
+
+
 def test_compact_library_matches_full_motion(library, tmp_path) -> None:
     from unisupermimic_g1.tasks.g1_super_mimic.motion import (
         compact_motion_clip_count,

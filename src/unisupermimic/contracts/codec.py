@@ -86,6 +86,62 @@ def state_slice(state: State, start: int, stop: int) -> State:
     return cast(State, _map_state(lambda tensor: tensor[start:stop], state))
 
 
+def state_index(state: State, indices: torch.Tensor) -> State:
+    """Select batch rows by a tensor of indices."""
+    return cast(State, _map_state(lambda tensor: tensor[indices], state))
+
+
+def state_detach(state: State, *, requires_grad: bool = False) -> State:
+    """Detach every state leaf and optionally make it a gradient-requesting leaf."""
+
+    def detach(tensor: torch.Tensor) -> torch.Tensor:
+        value = tensor.detach()
+        return value.requires_grad_(True) if requires_grad and value.is_floating_point() else value
+
+    return cast(State, _map_state(detach, state))
+
+
+def state_tensors(state: Any) -> list[torch.Tensor]:
+    """Return every tensor leaf in layout order."""
+    leaves: list[torch.Tensor] = []
+
+    def collect(tensor: torch.Tensor) -> torch.Tensor:
+        leaves.append(tensor)
+        return tensor
+
+    _map_state(collect, state)
+    return leaves
+
+
+def state_leaves(state: Any) -> list[torch.Tensor]:
+    """Return the floating-point leaves that require gradients, in layout order."""
+    return [
+        tensor
+        for tensor in state_tensors(state)
+        if tensor.is_floating_point() and tensor.requires_grad
+    ]
+
+
+def state_retain_grad(state: State) -> State:
+    """Retain autograd gradients on every non-leaf floating-point state leaf."""
+
+    def retain(tensor: torch.Tensor) -> torch.Tensor:
+        if tensor.is_floating_point() and tensor.requires_grad:
+            tensor.retain_grad()
+        return tensor
+
+    return cast(State, _map_state(retain, state))
+
+
+def state_grad(state: State) -> State:
+    """Read retained gradients, substituting zeros before a state's first contribution."""
+
+    def grad(tensor: torch.Tensor) -> torch.Tensor:
+        return torch.zeros_like(tensor) if tensor.grad is None else tensor.grad
+
+    return cast(State, _map_state(grad, state))
+
+
 def state_stack(states: Sequence[State]) -> State:
     """Stack a sequence of batched states and merge the new leading dimension into the batch."""
 
@@ -243,15 +299,18 @@ class FloatingBaseCodec:
     ``structured`` switches the regression target from plain increments to
     semi-implicit integration: velocities are predicted as increments, while
     positions and the root rotation are integrated from a trapezoidal velocity
-    drift plus a learned residual correction. ``dt`` is the control period the
-    drift integrates over.
+    drift plus a learned residual correction. ``accel`` instead predicts only
+    body and joint velocity increments and derives every pose by integration.
+    ``dt`` is the control period the drift integrates over.
     """
 
     # Four semi-implicit substeps with a linearly changing velocity imply that the
     # new velocity contributes (n + 1) / (2n) = 0.625 of the position drift.
     DRIFT_NEW_VELOCITY_WEIGHT = 0.625
 
-    def __init__(self, num_joints: int, *, structured: bool = False, dt: float = 0.02):
+    def __init__(
+        self, num_joints: int, *, structured: bool = False, accel: bool = False, dt: float = 0.02
+    ):
         """Describe a floating-base robot with ``num_joints`` scalar joints.
 
         ``num_joints=0`` describes a free body (no actuation of its own): the
@@ -264,12 +323,16 @@ class FloatingBaseCodec:
             )
         if dt <= 0:
             raise ValueError(f"FloatingBaseCodec dt must be positive, got {dt}")
+        if structured and accel:
+            raise ValueError("FloatingBaseCodec structured and accel are mutually exclusive")
         self.num_joints = num_joints
         self.structured = structured
+        self.accel = accel
         self.dt = dt
         self.state_dim = 13 + 2 * num_joints
         self.feature_dim = 13 + 2 * num_joints
-        self.increment_dim = 12 + 2 * num_joints
+        self.error_dim = 12 + 2 * num_joints
+        self.increment_dim = 6 + num_joints if accel else self.error_dim
         self.action_dim = num_joints
         self.error_floor = torch.cat(
             (
@@ -342,6 +405,8 @@ class FloatingBaseCodec:
     def targets(self, state: FloatingBaseState, next_state: FloatingBaseState) -> torch.Tensor:
         """Return the regression layout: increments, with the position groups as drift residuals."""
         increment = self.increments(state, next_state)
+        if self.accel:
+            return torch.cat((increment[..., 6:12], increment[..., 12 + self.num_joints :]), dim=-1)
         if not self.structured:
             return increment
 
@@ -373,6 +438,22 @@ class FloatingBaseCodec:
         del action
         position, rotation, lin_vel, ang_vel, joint_pos, joint_vel = state
         heading = yaw_mat(rotation)
+        if self.accel:
+            d_lin_vel, d_ang_vel, d_joint_vel = target.split((3, 3, self.num_joints), -1)
+            next_lin_vel = lin_vel + matvec(rotation, d_lin_vel)
+            next_ang_vel = ang_vel + matvec(rotation, d_ang_vel)
+            next_joint_vel = joint_vel + d_joint_vel
+            d_position, d_rotation, d_joint_pos = self._drift(
+                state, next_lin_vel, next_ang_vel, next_joint_vel
+            )
+            return (
+                position + matvec(heading, d_position),
+                matmul(rotation, so3_exp(d_rotation)),
+                next_lin_vel,
+                next_ang_vel,
+                joint_pos + d_joint_pos,
+                next_joint_vel,
+            )
         d_position, d_rotation, d_lin_vel, d_ang_vel, d_joint_pos, d_joint_vel = target.split(
             (3, 3, 3, 3, self.num_joints, self.num_joints), -1
         )
@@ -439,6 +520,7 @@ class FloatingBaseCodec:
             "type": "floating_base",
             "num_joints": self.num_joints,
             "structured": self.structured,
+            "accel": self.accel,
             "dt": self.dt,
         }
 
@@ -450,10 +532,16 @@ __all__ = [
     "flatten_state",
     "invariant_features",
     "state_batch_size",
+    "state_detach",
     "state_device",
+    "state_grad",
+    "state_index",
+    "state_leaves",
+    "state_retain_grad",
     "state_rollout",
     "state_slice",
     "state_stack",
     "state_stack_dim",
+    "state_tensors",
     "unflatten_state",
 ]

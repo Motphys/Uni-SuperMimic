@@ -697,7 +697,7 @@ def test_retarget_trains_on_a_tensor_state_with_a_step_aware_aux(tmp_path) -> No
     assert learner.actor.enc is None and learner._has_context is False  # the goal-less policy
     learner.collect(1)
     assert learner.obs_hist.shape == (env.num_envs, 1, DIM)
-    assert learner.buffer.window_fields == ("s", "s1", "a", "done")
+    assert learner.buffer.window_fields == ("s", "phase", "s1", "a", "r", "done", "truncated")
 
     reports = _Reports()
     run = make_run(iterations=3, log_every=1, checkpoint_every=1)

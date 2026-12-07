@@ -49,6 +49,8 @@ def _cfg() -> DictConfig:
                         "goal_frames": 10,
                         "history_length": 10,
                         "wm_structured": False,
+                        "wm_accel": False,
+                        "representation": "gencoord",
                         "context_dim": 33,
                         "motion_files": [LIBRARY],
                         "mjcf_path": "tasks/g1_super_mimic/src/unisupermimic_g1/assets/robots/g1/supermimic.xml",
@@ -73,12 +75,24 @@ def test_snapshot_contains_supermimic_policy_and_motion_fields() -> None:
     assert snapshot["env.commands.motion.goal_frames"] == 10
     assert snapshot["env.commands.motion.history_length"] == 10
     assert snapshot["env.commands.motion.wm_structured"] is False
+    assert snapshot["env.commands.motion.wm_accel"] is False
+    assert snapshot["env.commands.motion.representation"] == "gencoord"
     assert snapshot["algo.policy_hidden"] == [2048, 1024, 512, 256]
     assert snapshot["env.commands.motion.context_dim"] == 33
     assert len(snapshot["env.commands.motion.motion_files"]) == 1
     assert not any(
         path in snapshot for path in ("algo.goal_frames", "algo.hist", "algo.wm_structured")
     )
+
+
+def test_read_snapshot_backfills_codec_fields_from_full_config(tmp_path: Path) -> None:
+    config = OmegaConf.to_container(_cfg(), resolve=True)
+    (tmp_path / "run_config.json").write_text(
+        json.dumps({"config": config, "contract_snapshot": {}}), encoding="utf-8"
+    )
+    snapshot = read_contract_snapshot(tmp_path)
+    assert snapshot["env.commands.motion.wm_accel"] is False
+    assert snapshot["env.commands.motion.representation"] == "gencoord"
 
 
 def test_unilab_to_downstream_relocation_is_strictly_compatible(tmp_path: Path) -> None:

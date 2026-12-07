@@ -57,7 +57,18 @@ def _transition(
 def test_replay_storage_shapes_and_dtypes() -> None:
     buffer = ReplayBuffer(4, 2, "cpu", replay_schema(_Mdp(3, 4)))
 
-    assert set(buffer.data) == {"s", "s1", "a", "a_prev", "xi", "r", "f", "ep_step", "done"}
+    assert set(buffer.data) == {
+        "s",
+        "s1",
+        "a",
+        "a_prev",
+        "xi",
+        "r",
+        "f",
+        "ep_step",
+        "done",
+        "truncated",
+    }
     assert buffer.data["s"].shape == (4, 2, 19)
     assert buffer.data["s1"].shape == (4, 2, 19)
     assert buffer.data["a"].shape == (4, 2, 3)

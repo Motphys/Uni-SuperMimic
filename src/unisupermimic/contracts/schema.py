@@ -34,7 +34,7 @@ class TensorSpec:
     dtype: torch.dtype
 
 
-RESERVED_FIELDS = frozenset({"s", "s1", "a", "r", "done", "xi", "a_prev", "ep_step"})
+RESERVED_FIELDS = frozenset({"s", "s1", "a", "r", "done", "truncated", "xi", "a_prev", "ep_step"})
 """Record fields an auxiliary tensor may not shadow."""
 
 EP_STEP_SPEC = TensorSpec((), torch.int64)
@@ -146,10 +146,11 @@ def replay_schema(mdp: SuperMimicMdp) -> dict[str, TensorSpec]:
     # environment publishes one; the replay buffer always stores it.
     schema["ep_step"] = TensorSpec((), torch.int32)
     schema["done"] = TensorSpec((), torch.bool)
+    schema["truncated"] = TensorSpec((), torch.bool)
     return schema
 
 
-TRANSITION_ONLY_FIELDS = frozenset({"s1", "a", "r", "done", "ep_step"})
+TRANSITION_ONLY_FIELDS = frozenset({"s1", "a", "r", "done", "truncated", "ep_step"})
 """Replay fields of a transition that are not part of a frame's state."""
 
 

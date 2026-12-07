@@ -42,6 +42,32 @@ algo:
   # (the default: graph on a CUDA device (NVIDIA CUDA or ROCm), eager anywhere else).
   critic_update: auto
   lr_decay_iters: 12000
+  lr_anneal_start: 0
+  lr_min: null
+  activation_checkpointing: false
+  geometry_batch: 0
+  median_grad_cap: 0.0
+  factored_critic: false
+  critic_replay_slots: 1
+  critic_target_tau: 0.0
+  failure_weight: 0.0
+  failure_gamma: 0.995
+  failure_window: 16
+  real_value_weight: 0.0
+  real_value_window: 8
+  sobolev_weight: 0.0
+  sobolev_min_survival: 0.1
+  sobolev_cap: 16384
+  error_reset_weight: 0.0
+  prioritized_starts: false
+  priority_bins: 32
+  priority_warmup: 100
+  priority_uniform: 0.25
+  priority_beta: 0.5
+  idm_prior: false
+  idm_steps: 2000
+  idm_lr: 0.001
+  idm_window: 192
   # BlinkMimic2-style actor-only imagined failure penalty (0 disables; 3.0 is
   # the BlinkMimic2 value). The critic keeps learning the plain reward.
   fail_penalty: 0.0

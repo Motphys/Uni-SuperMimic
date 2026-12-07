@@ -301,6 +301,18 @@ def test_start_bin_probabilities_exact_mixture_and_ema() -> None:
     torch.testing.assert_close(probabilities.sum(), torch.tensor(1.0))
 
 
+def test_error_reset_distribution_recovers_from_nonfinite_errors() -> None:
+    probabilities = start_bin_probabilities(
+        torch.zeros(4),
+        torch.full((4,), 0.25),
+        0.99,
+        bin_error=torch.full((4,), torch.nan),
+        error_weight=0.2,
+    )
+    assert torch.isfinite(probabilities).all()
+    torch.testing.assert_close(probabilities, torch.full((4,), 0.25))
+
+
 def test_start_frame_sampling_stays_inside_selected_one_second_bin() -> None:
     motion = _motion_metadata()
     frames, bins = sample_start_frames(

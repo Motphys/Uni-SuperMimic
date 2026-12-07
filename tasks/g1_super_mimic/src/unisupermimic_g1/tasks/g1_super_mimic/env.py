@@ -124,6 +124,10 @@ class SuperMimicManagerBasedRlEnv(ManagerBasedRlEnv):
         """
         return self._supermimic_command.refresh_exam_clips(num_rows)
 
+    def update_supermimic_wm_errors(self, frames: torch.Tensor, errors: torch.Tensor) -> None:
+        """Update the command's error-aware reset distribution from real WM windows."""
+        self._supermimic_command.update_wm_errors(frames, errors)
+
     def apply_action(self, actions: torch.Tensor, state: TorchEnvState) -> torch.Tensor:
         command = self._supermimic_command
         self._pre_action = {

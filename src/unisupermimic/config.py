@@ -32,6 +32,8 @@ class SuperMimicConfig:
     # ``cosine`` decays from ``lr`` to 3 % of it over ``lr_decay_iters``; ``constant`` keeps it.
     lr_schedule: Literal["cosine", "constant"] = "cosine"
     lr_decay_iters: int = 250_000
+    lr_anneal_start: int = 0
+    lr_min: float | None = None
     pi_opt: Literal["adam", "muon"] = "muon"
     wm_opt: Literal["adam", "muon"] = "muon"
     no_sync: bool = True
@@ -46,6 +48,32 @@ class SuperMimicConfig:
     # Normalize the critic's regression targets by a running scale of its lambda
     # returns; the bootstrap value is scaled back accordingly.
     normalize_values: bool = True
+    # First-order-gradient fidelity mechanisms, all off by default. Each switch
+    # is independent so the paper's leave-one-out ablations need no code path.
+    activation_checkpointing: bool = False
+    geometry_batch: int = 0
+    median_grad_cap: float = 0.0
+    factored_critic: bool = False
+    critic_replay_slots: int = 1
+    critic_target_tau: float = 0.0
+    failure_weight: float = 0.0
+    failure_gamma: float = 0.995
+    failure_window: int = 16
+    real_value_weight: float = 0.0
+    real_value_window: int = 8
+    sobolev_weight: float = 0.0
+    sobolev_min_survival: float = 0.1
+    sobolev_cap: int = 16_384
+    error_reset_weight: float = 0.0
+    prioritized_starts: bool = False
+    priority_bins: int = 32
+    priority_warmup: int = 100
+    priority_uniform: float = 0.25
+    priority_beta: float = 0.5
+    idm_prior: bool = False
+    idm_steps: int = 2000
+    idm_lr: float = 1e-3
+    idm_window: int = 192
     # Actor-only imagined failure penalty (0 disables; 3.0 is the BlinkMimic2
     # value). The critic keeps learning the plain reward.
     fail_penalty: float = 0.0
@@ -157,18 +185,59 @@ class SuperMimicConfig:
             "critic_epochs",
             "critic_minibatches",
             "lr_decay_iters",
+            "critic_replay_slots",
+            "failure_window",
+            "real_value_window",
+            "sobolev_cap",
+            "priority_bins",
+            "idm_steps",
+            "idm_window",
         )
         for name in positive_ints:
             value = getattr(self, name)
             if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
                 raise ValueError(f"{name} must be a positive int, got {value!r}")
-        non_negative_ints = ("warmup_steps", "wm_only_iterations", "exam_start_iter")
+        non_negative_ints = (
+            "warmup_steps",
+            "wm_only_iterations",
+            "exam_start_iter",
+            "lr_anneal_start",
+            "priority_warmup",
+            "geometry_batch",
+        )
         for name in non_negative_ints:
             value = getattr(self, name)
             if isinstance(value, bool) or not isinstance(value, int) or value < 0:
                 raise ValueError(f"{name} must be a non-negative int, got {value!r}")
         if self.utd <= 0:
             raise ValueError("utd must be positive")
+        if self.lr_anneal_start >= self.lr_decay_iters:
+            raise ValueError("lr_anneal_start must be smaller than lr_decay_iters")
+        if self.lr_min is not None and not 0.0 < self.lr_min <= self.lr:
+            raise ValueError("lr_min must be in (0, lr]")
+        if self.median_grad_cap < 0.0:
+            raise ValueError("median_grad_cap must be non-negative")
+        if not 0.0 <= self.critic_target_tau <= 1.0:
+            raise ValueError("critic_target_tau must be in [0, 1]")
+        if not 0.0 < self.failure_gamma < 1.0:
+            raise ValueError("failure_gamma must be in (0, 1)")
+        for name in ("failure_weight", "real_value_weight", "sobolev_weight"):
+            if getattr(self, name) < 0.0:
+                raise ValueError(f"{name} must be non-negative")
+        if not 0.0 <= self.sobolev_min_survival <= 1.0:
+            raise ValueError("sobolev_min_survival must be in [0, 1]")
+        if not 0.0 <= self.error_reset_weight <= 1.0:
+            raise ValueError("error_reset_weight must be in [0, 1]")
+        if not 0.0 <= self.priority_uniform <= 1.0 or not 0.0 <= self.priority_beta <= 1.0:
+            raise ValueError("priority_uniform and priority_beta must be in [0, 1]")
+        if self.idm_lr <= 0.0:
+            raise ValueError("idm_lr must be positive")
+        if (
+            self.failure_weight or self.real_value_weight or self.critic_target_tau
+        ) and not self.factored_critic:
+            raise ValueError("real/failure critic training requires factored_critic=True")
+        if self.sobolev_weight and self.no_critic:
+            raise ValueError("sobolev_weight requires the critic")
         if not 0.0 <= self.pi_ema < 1.0:
             raise ValueError(f"pi_ema must be in [0, 1), got {self.pi_ema}")
         if self.action_noise_std < 0.0:
@@ -227,6 +296,7 @@ class SuperMimicConfig:
             "wm_hidden",
             "policy_hidden",
             "critic_hidden",
+            "factored_critic",
             "wm_window",
             "horizon",
             "amp",
