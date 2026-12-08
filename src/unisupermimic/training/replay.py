@@ -72,7 +72,12 @@ class ReplayBuffer:
     def gather_windows(
         self, start: torch.Tensor, env: torch.Tensor, window: int
     ) -> dict[str, torch.Tensor]:
-        """Gather windows at age-ordered starts (zero is oldest) and environment rows."""
+        """Gather windows at age-ordered starts and environment rows.
+
+        Ages run from zero (oldest) to ``size - window``; out-of-range starts
+        wrap around the ring without an error. Returned fields include rewards
+        for task-owned fits in addition to the world-model window fields.
+        """
         if not 1 <= window <= self.size:
             raise ValueError(f"window length must be in [1, {self.size}], got {window}")
         if start.ndim != 1 or env.shape != start.shape:
@@ -80,7 +85,7 @@ class ReplayBuffer:
         ages = start.unsqueeze(-1) + torch.arange(window, device=self.device)
         rows = self._row(ages)
         envs = env.unsqueeze(-1).expand_as(rows)
-        out = {key: self.data[key][rows, envs] for key in self.window_fields}
+        out = {key: self.data[key][rows, envs] for key in (*self.window_fields, "r")}
         done = out["done"].float()
         mask = torch.cumprod(
             torch.cat((torch.ones(start.shape[0], 1, device=self.device), 1 - done[:, :-1]), -1),
@@ -95,7 +100,8 @@ class ReplayBuffer:
             raise ValueError(f"window length must be in [1, {self.size}], got {window}")
         start = torch.randint(0, self.size - window + 1, (batch,), device=self.device)
         env = torch.randint(0, self.num_envs, (batch,), device=self.device)
-        return self.gather_windows(start, env, window)
+        gathered = self.gather_windows(start, env, window)
+        return {key: gathered[key] for key in (*self.window_fields, "mask")}
 
     def sample_starts(
         self,

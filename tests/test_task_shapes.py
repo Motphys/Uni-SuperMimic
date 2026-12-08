@@ -810,6 +810,10 @@ def test_downstream_pipeline_uses_every_task_hook_and_roundtrips(tmp_path) -> No
     assert {"control", "reference"} <= set(learner.buffer.window_fields)
     window = learner.buffer.gather_windows(torch.tensor([0]), torch.tensor([0]), config.wm_window)
     assert window["s"].shape[:2] == (1, config.wm_window)
+    torch.testing.assert_close(
+        window["r"][0], learner.buffer.data["r"][: config.wm_window, 0], rtol=0, atol=0
+    )
+    assert "r" not in learner.buffer.sample_windows(1, config.wm_window)
     assert learner.critic_value_scale[0] is learner._v_mean
     assert learner.critic_value_scale[1] is learner._v_std
 
