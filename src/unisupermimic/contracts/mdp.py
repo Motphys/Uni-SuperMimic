@@ -92,7 +92,9 @@ class SuperMimicMdp(Protocol):
         """
         ...
 
-    def dynamics_action(self, state: Any, actor_output: torch.Tensor, aux: Aux) -> tuple[torch.Tensor, Aux]:
+    def dynamics_action(
+        self, state: Any, actor_output: torch.Tensor, aux: Aux
+    ) -> tuple[torch.Tensor, Aux]:
         """Transform an actor output into the dynamics action and controller aux."""
         ...
 

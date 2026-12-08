@@ -430,9 +430,9 @@ class SuperMimicLearner:
         self._transition_checked = False
 
         initial_info = self._state_info()
-        self._learned_modules = nn.ModuleDict(
-            dict(getattr(self.mdp, "learned_modules", {}))
-        ).to(self.device)
+        self._learned_modules = nn.ModuleDict(dict(getattr(self.mdp, "learned_modules", {}))).to(
+            self.device
+        )
         self.wm = WorldModel(
             self.codec,
             self.mdp.context_dim,
@@ -522,7 +522,9 @@ class SuperMimicLearner:
                 capturable=self._wm_step_graph_enabled,
             )
         else:
-            self.opt_wm = torch.optim.Adam(self._wm_train.parameters(), lr=config.lr, fused=fused_adam)
+            self.opt_wm = torch.optim.Adam(
+                self._wm_train.parameters(), lr=config.lr, fused=fused_adam
+            )
         if config.pi_opt == "muon":
             self.opt_pi = MuonAdam(
                 self.actor_module,
@@ -730,9 +732,7 @@ class SuperMimicLearner:
         state = self.codec.unflatten(info["s"])
         action = info.get("a_prev")
         if action is None:
-            action = torch.zeros(
-                info["s"].shape[0], self.codec.action_dim, device=self.device
-            )
+            action = torch.zeros(info["s"].shape[0], self.codec.action_dim, device=self.device)
         context = self.mdp.normalize_context(info["xi"]) if self._has_context else None
         with torch.no_grad():
             features = mdp_wm_features(
@@ -987,14 +987,18 @@ class SuperMimicLearner:
                 action = torch.clamp(action, -clip, clip)
             if self.config.action_noise_std > 0.0:
                 noise = self.config.action_noise_std * torch.randn_like(action)
-                action = action + noise if clip is None else torch.clamp(action + noise, -clip, clip)
+                action = (
+                    action + noise if clip is None else torch.clamp(action + noise, -clip, clip)
+                )
         if self._exam_rows:
             assert self.pi_avg is not None
             exam_goal = None if goal is None else goal[-self._exam_rows :]
             exam_hist = self.obs_hist[-self._exam_rows :]
             exam_action = (
                 self.pi_avg.module(
-                    exam_hist, exam_goal, {name: value[-self._exam_rows :] for name, value in aux.items()}
+                    exam_hist,
+                    exam_goal,
+                    {name: value[-self._exam_rows :] for name, value in aux.items()},
                 )
                 if uses_aux
                 else self.pi_avg.module(exam_hist, exam_goal)
@@ -1786,9 +1790,7 @@ class SuperMimicLearner:
             "format": CHECKPOINT_FORMAT,
             "algorithm": ALGORITHM,
             "config": asdict(self.config),
-            "task": task_spec(
-                self.mdp, actor=self.actor, exploration=self.exploration
-            ),
+            "task": task_spec(self.mdp, actor=self.actor, exploration=self.exploration),
             "iteration": self.iteration,
             "wall_time": self.wall_time,
             "sim_steps": self.sim_steps,
@@ -2209,7 +2211,9 @@ class SuperMimicLearner:
                     grad_norm_value,
                     survival,
                 ) = reads.scalars.tolist()
-                extra_values = dict(zip(pending.extra_names, reads.extra_scalars.tolist(), strict=True))
+                extra_values = dict(
+                    zip(pending.extra_names, reads.extra_scalars.tolist(), strict=True)
+                )
                 for name, value in extra_values.items():
                     if not math.isfinite(value):
                         raise FloatingPointError(
@@ -2373,7 +2377,9 @@ class SuperMimicLearner:
                             if name in METRIC_NAMES or name in extra_metrics:
                                 raise ValueError(f"duplicate extra-update metric {name!r}")
                             if not isinstance(value, torch.Tensor) or value.ndim != 0:
-                                raise TypeError(f"extra-update metric {name!r} must be a scalar tensor")
+                                raise TypeError(
+                                    f"extra-update metric {name!r} must be a scalar tensor"
+                                )
                             extra_metrics[name] = value
                 else:
                     zero = torch.zeros((), device=self.device)

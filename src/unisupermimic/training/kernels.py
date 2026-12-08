@@ -111,7 +111,9 @@ def survival_weighted_objective(
     horizon, batch_size = rewards.shape
     alive = cumprod_without_host_sync(1 - dones) if capturable else torch.cumprod(1 - dones, 0)
     continuation = torch.cat((torch.ones(1, batch_size, device=rewards.device), alive[:-1]), 0)
-    discount = gamma ** torch.arange(horizon, device=rewards.device, dtype=torch.float32).unsqueeze(-1)
+    discount = gamma ** torch.arange(horizon, device=rewards.device, dtype=torch.float32).unsqueeze(
+        -1
+    )
     actor_rewards = rewards - fail_penalty * dones if fail_penalty else rewards
     objective = (discount * continuation * actor_rewards).sum(0)
     survival = alive[-1]
@@ -140,9 +142,7 @@ def td_lambda(
     return torch.stack(targets[::-1])
 
 
-def clip_policy_gradients(
-    parameters: Iterable[nn.Parameter], *, no_sync: bool
-) -> torch.Tensor:
+def clip_policy_gradients(parameters: Iterable[nn.Parameter], *, no_sync: bool) -> torch.Tensor:
     """Apply global-norm 1.0 and value 0.1 clipping; mask non-finite grads on device."""
     parameters = list(parameters)
     grad_norm = nn.utils.clip_grad_norm_(parameters, 1.0)

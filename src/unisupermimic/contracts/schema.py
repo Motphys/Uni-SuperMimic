@@ -60,9 +60,7 @@ def _qualified_name(value: Any) -> str:
     return f"{value_type.__module__}.{value_type.__qualname__}"
 
 
-def task_spec(
-    mdp: SuperMimicMdp, *, actor: Any = None, exploration: Any = None
-) -> dict[str, Any]:
+def task_spec(mdp: SuperMimicMdp, *, actor: Any = None, exploration: Any = None) -> dict[str, Any]:
     """The task-side facts a checkpoint must match to be loaded or evaluated on ``mdp``.
 
     Covers the codec, actor input, auxiliary schema and every enabled extension
@@ -96,7 +94,9 @@ def task_spec(
     extra_hook = getattr(mdp, "extra_updates", None)
     extra_updates = tuple(extra_hook()) if extra_hook is not None else ()
     if extra_updates:
-        hooks["extra_updates"] = [getattr(update, "__qualname__", _qualified_name(update)) for update in extra_updates]
+        hooks["extra_updates"] = [
+            getattr(update, "__qualname__", _qualified_name(update)) for update in extra_updates
+        ]
     if actor is not None and getattr(actor, "uses_aux", False):
         hooks["actor_uses_aux"] = True
     if exploration is not None:

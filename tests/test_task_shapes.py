@@ -750,9 +750,7 @@ def _pipeline_learner(env, config, path, *, exploration=True):
     """Build the hooked task with its own aux actor and optional AR(1) process."""
     actor = PipelineActor(env.mdp.obs_dim, env.mdp.history_length, JOINTS)
     process = AR1(0.5, torch.full((JOINTS,), 0.1)) if exploration else None
-    return SuperMimicLearner(
-        env, config, path, seed=SEED, actor=actor, exploration=process
-    )
+    return SuperMimicLearner(env, config, path, seed=SEED, actor=actor, exploration=process)
 
 
 def test_downstream_pipeline_uses_every_task_hook_and_roundtrips(tmp_path) -> None:
@@ -779,11 +777,14 @@ def test_downstream_pipeline_uses_every_task_hook_and_roundtrips(tmp_path) -> No
         rtol=0,
         atol=0,
     )
-    torch.testing.assert_close(restored.exploration.state, learner.exploration.state, rtol=0, atol=0)
+    torch.testing.assert_close(
+        restored.exploration.state, learner.exploration.state, rtol=0, atol=0
+    )
     without_hooks = SuperMimicLearner(
-        PipelineEnv(), config, tmp_path / "without", actor=PipelineActor(
-            env.mdp.obs_dim, env.mdp.history_length, JOINTS
-        )
+        PipelineEnv(),
+        config,
+        tmp_path / "without",
+        actor=PipelineActor(env.mdp.obs_dim, env.mdp.history_length, JOINTS),
     )
     with pytest.raises(ValueError, match="another task contract"):
         without_hooks.load(path)
