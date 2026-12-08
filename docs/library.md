@@ -40,7 +40,9 @@ describes one state layout:
 | `state_dim` | width of `flatten`: what the replay buffer stores |
 | `feature_dim` | width of `features`: the state part of the world-model input |
 | `increment_dim` | width of `targets`: the world-model output layout |
+| `error_dim` | optional width of `increments` / `error` and their running scale; defaults to `increment_dim`, allowing derived error groups beyond the output layout |
 | `action_dim` | width of one action |
+| `denormalize(prediction, mean, std)` | optional world-model output transform; defaults to `prediction * std + mean`, with a legacy fallback for codecs without the method |
 | `error_floor` | per-channel minimum for the increment scale in the world-model loss |
 | `flatten` / `unflatten` | state batch to `(batch, state_dim)` and back |
 | `features` | the state as the world model reads it (for a robot: translation- and heading-invariant) |
@@ -110,7 +112,7 @@ class RetargetMdp(MdpBase):
 | `dynamics_action(state, actor_output, aux)` | identity | the action consumed by both simulator and world model, plus the controller aux for imagination; collection runs actor output → exploration → clip → this head. The environment publishes the corresponding real controller aux on its records |
 | `wm_features(state, action, normalized_context, aux)` | `codec.features(state) || action || normalized_context` | world-model input features, including aux-indexed object/terrain embeddings; replay windows carry aux for this head |
 | `learned_modules` | `{}` | named task `nn.Module`s optimized with the world model, frozen during the policy gradient, snapshotted with its graph and saved under `models["task_modules"]` |
-| `extra_updates()` | `()` | callables run after `policy_update`; each returns scalar tensor metrics included in `IterationReport` and period means. A callable may use `CapturedUpdate` itself for graph replay |
+| `extra_updates()` | `()` | callables run after `policy_update`; each returns scalar tensor metrics included in `IterationReport` and period means. A callable may use `CapturedUpdate` itself for graph replay. `critic_value_scale` and `ReplayBuffer.gather_windows` expose the inputs of critic-like fits; use `zero_grad(set_to_none=False)` when sharing the captured critic optimizer (dropped gradients are detected and force recapture) |
 | `observe(state, previous_action, context, aux)` | `codec.features(state)` | one observation frame for the actor history |
 | `add_noise(obs)` | unchanged | the real sensors' corruption (also applied to imagined histories) |
 | `goal(state, aux)` | `None` | the current-step goal input of the actor |
@@ -127,7 +129,14 @@ draws in `add_noise` must come from torch's default generator on the task's
 device: a captured CUDA graph replays exactly what the eager step would draw.
 A head that synchronizes with the host (a host branch on a tensor, `.item()`)
 breaks the capture; `torch.cuda.set_sync_debug_mode("error")` turns any such
-call into an error while the learner runs.
+call into an error while the learner runs. Heads must broadcast over every
+leading axis, not just one batch axis: `codec.error` receives
+`(batch, window, ...)` during WM training and `observe` receives
+`(batch, history, ...)` when a replay history is built. Move every constant a
+head reads to the learner's device before capture; a `.to(device)` inside a
+captured body is a host-to-device copy and fails. `mdp.to(device)` is called
+only for a bridged learner, so a same-device task prepares these constants when
+it builds its MDP.
 
 ### Environment records
 
@@ -231,7 +240,9 @@ parameters and buffers. The default `pi_opt="muon"` needs at least three
 For custom exploration, pass `exploration=Gaussian(std)` or
 `exploration=AR1(rho, scale)` to `SuperMimicLearner` instead of setting
 `action_noise_std`. AR(1) keeps its state in device buffers, resets rows at
-episode starts, and accepts scalar, per-joint or per-environment scales.
+episode starts, and accepts scalar, per-joint or per-environment scales. A
+custom exploration declaring `uses_aux = True` is called as
+`exploration(actor_output, aux)`, mirroring the aux-aware actor contract.
 `imag_checkpoint=True` recomputes each imagined step in backward, reducing
 activation memory at the cost of another forward; it works inside policy
 graphs and does not change the gradient operations.
@@ -321,7 +332,7 @@ construction.
 | Replay and schedule | `buffer_steps` (1000), `utd` (0.4), `lr` (4e-4), `lr_schedule` (`cosine`), `lr_decay_iters` (250 000) |
 | World model | `wm_hidden` ((2048, 2048, 2048)), `wm_window` (8), `wm_batches` (10), `wm_batch` (2048), `wm_opt` (`muon`) |
 | Policy | `policy_hidden` ((2048, 1024, 512, 256)), `z_dim` (32), `horizon` (32), `imag_checkpoint` (False), `pi_batch` (4096), `pi_opt` (`muon`), `pi_ema` (0.0), `action_clip` (20.0), `action_noise_std` (0.0) |
-| Critic | `critic_hidden` ((256, 128)), `critic_epochs` (5), `critic_minibatches` (4), `no_critic` (False), `normalize_values` (True), `gamma` (0.99), `lam` (0.95) |
+| Critic | `critic_hidden` ((256, 128)), `critic_act` (`elu` or `silu`), `critic_epochs` (5), `critic_minibatches` (4), `no_critic` (False), `normalize_values` (True), `gamma` (0.99), `lam` (0.95) |
 | Objective | `fail_penalty` (0.0): an actor-only imagined failure penalty |
 | Loop | `warmup_steps` (0), `wm_only_iterations` (0) |
 | Exams | `exam_start_iter`, `exam_frac` (0.0: off), `exam_share_ramp`, `exam_ramp_iters`; margin mode: `exam_margin` (False), `exam_clip_window`, `frontier_frac`, `fail_ema` |
@@ -370,6 +381,7 @@ iteration, wall_time, sim_steps
 models                       world_model, policy (the EMA when pi_ema > 0), policy_live, critic,
                              task_modules (only when the task declares learned_modules)
 exploration                  exploration buffers (only when an exploration object is injected)
+pi_avg_n_averaged            torch's EMA counter (full checkpoints with an EMA policy)
 value_scale, ema_updates     the critic's running target scale; the EMA call count
 optimizers                   world_model, policy, critic (full checkpoints only)
 saved_at

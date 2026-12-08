@@ -213,6 +213,26 @@ def test_graph_critic_loss_outlives_later_replays(tmp_path) -> None:
 
 
 @needs_cuda
+def test_critic_graph_recaptures_when_an_extra_update_drops_gradients(tmp_path) -> None:
+    learner = make_learner(FakeEnv(), _config_for(), tmp_path, device="cuda")
+    learner.collect(3)
+    _set_lr(learner, 1e-3)
+    _update(learner, 3)
+    captured = learner._critic_graph_state
+    assert all(
+        any(parameter.grad is tensor for tensor in captured.tensors)
+        for parameter in learner._critic_params
+    )
+
+    learner.opt_v.zero_grad(set_to_none=True)
+    assert all(parameter.grad is None for parameter in learner._critic_params)
+    _update(learner, 4)
+
+    assert learner._critic_graph_state is not captured
+    assert all(parameter.grad is not None for parameter in learner._critic_params)
+
+
+@needs_cuda
 def test_graph_critic_recaptures_after_resume(tmp_path) -> None:
     source = make_learner(FakeEnv(), _config_for(), tmp_path / "source", device="cuda")
     source.collect(3)

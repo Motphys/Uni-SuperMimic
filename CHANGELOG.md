@@ -3,6 +3,18 @@
 UniSuperMimic follows [Semantic Versioning](https://semver.org/). Every user-visible change lands under `Unreleased` with an English entry followed by its Chinese translation; release maintainers rename the section at release time.
 UniSuperMimic 遵循[语义化版本](https://semver.org/)。每项用户可见的变更先记录在 `Unreleased` 下（英文在前、中文在后），发版时由维护者改写为版本号。
 
+## Unreleased
+
+### Added / 新增
+
+- `SuperMimicConfig.critic_act` selects the critic activation (`elu` by default, `silu` optional) and is checked on resume. Codecs may define `denormalize(prediction, mean, std)` to customize world-model output scaling, and `error_dim` to give error statistics derived channels beyond the regression target layout. Exploration objects declaring `uses_aux = True` receive the step's auxiliary tensors. `critic_value_scale` and `ReplayBuffer.gather_windows` expose the inputs of task-owned critic fits.
+  `SuperMimicConfig.critic_act` 选择 critic 激活（默认 `elu`，可选 `silu`），续训时检查一致性。codec 可定义 `denormalize(prediction, mean, std)` 自定义世界模型输出缩放，并用 `error_dim` 让误差统计包含超出回归目标布局的派生通道。声明 `uses_aux = True` 的探索对象接收当前步的辅助张量。`critic_value_scale` 与 `ReplayBuffer.gather_windows` 公开任务侧 critic 拟合所需输入。
+
+### Fixed / 修复
+
+- The captured critic loop holds its gradient tensors and recaptures if an extra update drops them. Full checkpoints restore `pi_avg.n_averaged` for every EMA policy configuration, not only Joint Attention. The library guide documents multi-axis head broadcasting and device-constant capture rules.
+  被捕获的 critic 循环现在持有梯度张量，额外更新丢弃这些张量后会自动重捕获。完整检查点对每一种 EMA 策略配置都恢复 `pi_avg.n_averaged`，不再仅限 Joint Attention。库指南补充了多头多轴广播与设备常量的图捕获规则。
+
 ## 0.1.3 (2026-12-08)
 
 ### Added / 新增

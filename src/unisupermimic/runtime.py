@@ -101,7 +101,11 @@ class RunningNorm(nn.Module):
 
 
 class Exploration(Protocol):
-    """Stateful exploration on an actor's output, before clipping and dynamics."""
+    """Stateful exploration on an actor's output, before clipping and dynamics.
+
+    An object declaring ``uses_aux = True`` is called with
+    ``(actor_output, aux)`` instead of only the actor output.
+    """
 
     def reset_rows(self, fresh: torch.Tensor) -> None:
         """Restart the process on rows where ``fresh`` is true."""

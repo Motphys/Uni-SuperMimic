@@ -9,7 +9,7 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-from unisupermimic.contracts.codec import StateCodec
+from unisupermimic.contracts.codec import StateCodec, codec_denormalize
 from unisupermimic.contracts.schema import Aux
 from unisupermimic.runtime import RunningNorm
 
@@ -84,7 +84,9 @@ class WorldModel(nn.Module):
         self.out_norm = RunningNorm(self.out_dim, eps=1e-4, no_sync=no_sync)
         # Plain state-increment statistics remain the error scale even when the
         # network output changes to velocity increments plus position residuals.
-        self.inc_norm = RunningNorm(self.out_dim, eps=1e-4, no_sync=no_sync)
+        self.inc_norm = RunningNorm(
+            getattr(codec, "error_dim", self.out_dim), eps=1e-4, no_sync=no_sync
+        )
         self.amp_dtype = amp_dtype
 
     @property
@@ -120,7 +122,9 @@ class WorldModel(nn.Module):
             self.in_norm(self.inputs(state, action, normalized_context, aux)),
             self.amp_dtype,
         )
-        increment = prediction * self.out_norm.std() + self.out_norm.mean
+        increment = codec_denormalize(
+            self.codec, prediction, self.out_norm.mean, self.out_norm.std()
+        )
         return self.codec.integrate(state, increment, action)
 
 
@@ -356,10 +360,11 @@ class Critic(nn.Module):
         *,
         amp_dtype: torch.dtype | None = None,
         no_sync: bool = False,
+        act: type[nn.Module] = nn.ELU,
     ):
         """Build the value MLP and its input normalizer."""
         super().__init__()
-        self.net = mlp(in_dim, hidden, 1)
+        self.net = mlp(in_dim, hidden, 1, act=act)
         self.norm = RunningNorm(in_dim, no_sync=no_sync)
         self.amp_dtype = amp_dtype
 

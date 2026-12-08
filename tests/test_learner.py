@@ -348,6 +348,7 @@ def test_ema_policy_checkpoint_and_resume(tmp_path) -> None:
         torch.testing.assert_close(resumed.actor_module.state_dict()[name], value)
     for name, value in averaged.items():
         torch.testing.assert_close(resumed.pi_avg.module.state_dict()[name], value)
+    torch.testing.assert_close(resumed.pi_avg.n_averaged, learner.pi_avg.n_averaged, rtol=0, atol=0)
 
 
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="requires CUDA")
