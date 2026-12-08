@@ -3,6 +3,15 @@
 UniSuperMimic follows [Semantic Versioning](https://semver.org/). Every user-visible change lands under `Unreleased` with an English entry followed by its Chinese translation; release maintainers rename the section at release time.
 UniSuperMimic 遵循[语义化版本](https://semver.org/)。每项用户可见的变更先记录在 `Unreleased` 下（英文在前、中文在后），发版时由维护者改写为版本号。
 
+## 0.1.3 (2026-12-08)
+
+### Added / 新增
+
+- The learner is split into an algorithm-independent runtime, public capturable tensor kernels and the reference `SuperMimicLearner`. Seven optional task hooks cover differentiable action pipelines and controller state, aux-aware world-model features and actors, task-owned learnable modules trained with the world model, Gaussian/AR(1) exploration, extra task updates with reported metrics, and imagined-step activation checkpointing (`imag_checkpoint=True`). Enabled hooks and task modules are recorded in checkpoints; legacy MDPs and default checkpoint layouts remain compatible. The hooked arm/object tests compare eager and CUDA-graph training bitwise, including 24-step BPTT with activation recomputation.
+  learner 拆分为算法无关的 runtime、公开且可捕获的张量算子和参考 `SuperMimicLearner`。七个可选任务 hook 支持可微动作管线与控制器状态、读取 aux 的世界模型输入和 actor、随世界模型训练的任务侧可学习模块、Gaussian/AR(1) 探索、带指标报告的额外任务更新，以及想象步激活重计算（`imag_checkpoint=True`）。启用的 hook 和任务模块会写入检查点；旧式 MDP 与默认检查点布局保持兼容。带 hook 的机械臂/物体测试逐位比较 eager 与 CUDA 图训练，覆盖 24 步 BPTT 与激活重计算。
+- `unisupermimic.runtime` exports CUDA-graph helpers, no-sync `RunningNorm`, device-resident learning-rate updates and exploration objects for downstream loops. `unisupermimic.training.kernels` exposes world-model rollout/error, imagined steps, survival-weighted objectives, TD(lambda), critic regression and policy gradient steps without requiring inheritance from the reference learner.
+  `unisupermimic.runtime` 为下游循环导出 CUDA 图工具、无同步 `RunningNorm`、设备端学习率更新与探索对象；`unisupermimic.training.kernels` 公开世界模型 rollout/误差、想象步、survival 加权目标、TD(lambda)、critic 回归和 policy gradient step，无需继承参考 learner。
+
 ## 0.1.2 (2026-12-03)
 
 ### Fixed / 修复

@@ -11,7 +11,7 @@ module-name = "unisupermimic"
 
 [project]
 name = "unisupermimic"
-version = "0.1.2"
+version = "0.1.3"
 description = "SuperMimic as a library: one differentiable world model, trained on any task that provides the contract"
 readme = "README.md"
 license = "Apache-2.0"
