@@ -52,7 +52,12 @@ from unisupermimic.contracts.env import (
     SuperMimicState,
     get_supermimic_mdp,
 )
-from unisupermimic.contracts.mdp import MdpBase, SuperMimicMdp
+from unisupermimic.contracts.mdp import (
+    MdpBase,
+    SuperMimicMdp,
+    mdp_dynamics_action,
+    mdp_wm_features,
+)
 from unisupermimic.contracts.schema import (
     EP_STEP_SPEC,
     OPTIONAL_LOGGING_FIELDS,
@@ -94,6 +99,8 @@ __all__ = [
     "aux_specs",
     "frame_fields",
     "get_supermimic_mdp",
+    "mdp_dynamics_action",
+    "mdp_wm_features",
     "replay_schema",
     "spec_mismatches",
     "state_batch_size",

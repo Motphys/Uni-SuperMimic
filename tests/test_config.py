@@ -13,6 +13,7 @@ DEFAULTS = {
     "buffer_steps": 1000,
     "utd": 0.4,
     "horizon": 32,
+    "imag_checkpoint": False,
     "z_dim": 32,
     "wm_hidden": (2048, 2048, 2048),
     "policy_hidden": (2048, 1024, 512, 256),

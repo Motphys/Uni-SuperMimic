@@ -9,10 +9,11 @@ imagination needs gradients (see :mod:`unisupermimic.contracts`).
 
 from __future__ import annotations
 
-from collections.abc import Mapping
-from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
+from collections.abc import Callable, Mapping, Sequence
+from typing import TYPE_CHECKING, Any, Protocol, cast, runtime_checkable
 
 import torch
+import torch.nn as nn
 
 from unisupermimic.contracts.codec import state_batch_size, state_device
 from unisupermimic.contracts.schema import Aux, TensorSpec
@@ -89,6 +90,29 @@ class SuperMimicMdp(Protocol):
         action that led there. Without the flag the method sees ``aux`` only and
         the imagined step costs nothing extra.
         """
+        ...
+
+    def dynamics_action(self, state: Any, actor_output: torch.Tensor, aux: Aux) -> tuple[torch.Tensor, Aux]:
+        """Transform an actor output into the dynamics action and controller aux."""
+        ...
+
+    def wm_features(
+        self,
+        state: Any,
+        action: torch.Tensor,
+        normalized_context: torch.Tensor | None,
+        aux: Aux,
+    ) -> torch.Tensor:
+        """Build the world-model input, including any auxiliary task features."""
+        ...
+
+    @property
+    def learned_modules(self) -> Mapping[str, nn.Module]:
+        """Task modules optimized with the world model and saved in checkpoints."""
+        ...
+
+    def extra_updates(self) -> Sequence[Callable[[], Mapping[str, torch.Tensor]]]:
+        """Additional updates to run after each policy update."""
         ...
 
     def observe(
@@ -196,6 +220,36 @@ class MdpBase:
         del aux
         return {}
 
+    def dynamics_action(
+        self, state: Any, actor_output: torch.Tensor, aux: Aux
+    ) -> tuple[torch.Tensor, Aux]:
+        """The identity action pipeline, with the auxiliary tensors unchanged."""
+        del state
+        return actor_output, aux
+
+    def wm_features(
+        self,
+        state: Any,
+        action: torch.Tensor,
+        normalized_context: torch.Tensor | None,
+        aux: Aux,
+    ) -> torch.Tensor:
+        """The default ``codec features || action || normalized context`` input."""
+        del aux
+        features_action = (self.codec.features(state), action)
+        if normalized_context is None:
+            return torch.cat(features_action, -1)
+        return torch.cat((*features_action, normalized_context), -1)
+
+    @property
+    def learned_modules(self) -> Mapping[str, nn.Module]:
+        """No task-owned learnable modules."""
+        return {}
+
+    def extra_updates(self) -> Sequence[Callable[[], Mapping[str, torch.Tensor]]]:
+        """No updates beyond the reference learner's policy and critic."""
+        return ()
+
     def observe(
         self,
         state: Any,
@@ -245,7 +299,36 @@ class MdpBase:
         return self
 
 
+def mdp_dynamics_action(
+    mdp: SuperMimicMdp, state: Any, actor_output: torch.Tensor, aux: Aux
+) -> tuple[torch.Tensor, Aux]:
+    """Call the optional action head, or apply its identity default on legacy MDPs."""
+    method = getattr(mdp, "dynamics_action", None)
+    if method is None:
+        return actor_output, aux
+    return cast("tuple[torch.Tensor, Aux]", method(state, actor_output, aux))
+
+
+def mdp_wm_features(
+    mdp: SuperMimicMdp,
+    state: Any,
+    action: torch.Tensor,
+    normalized_context: torch.Tensor | None,
+    aux: Aux,
+) -> torch.Tensor:
+    """Call the optional WM input head, or build the original feature concatenation."""
+    method = getattr(mdp, "wm_features", None)
+    if method is not None:
+        return cast("torch.Tensor", method(state, action, normalized_context, aux))
+    features_action = (mdp.codec.features(state), action)
+    if normalized_context is None:
+        return torch.cat(features_action, -1)
+    return torch.cat((*features_action, normalized_context), -1)
+
+
 __all__ = [
     "MdpBase",
     "SuperMimicMdp",
+    "mdp_dynamics_action",
+    "mdp_wm_features",
 ]

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from typing import Any, cast
 
 import torch
@@ -10,6 +10,8 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 from unisupermimic.contracts.codec import StateCodec
+from unisupermimic.contracts.schema import Aux
+from unisupermimic.runtime import RunningNorm
 
 
 def mlp(
@@ -30,65 +32,6 @@ def mlp(
         dim = hidden_dim
     layers.append(nn.Linear(dim, out_dim))
     return nn.Sequential(*layers)
-
-
-class RunningNorm(nn.Module):
-    """Running mean and variance, frozen once ``max_count`` is reached.
-
-    ``no_sync`` keeps the freeze test and the buffer update on the device
-    (``torch.where``) instead of a host-side ``if``, so an update never
-    synchronizes with the host; required inside captured CUDA graphs.
-    """
-
-    def __init__(
-        self, dim: int, max_count: float = 2e8, eps: float = 1e-2, *, no_sync: bool = False
-    ):
-        """Create zero-mean, unit-variance, zero-count buffers."""
-        super().__init__()
-        self.mean: torch.Tensor
-        self.var: torch.Tensor
-        self.count: torch.Tensor
-        self.register_buffer("mean", torch.zeros(dim))
-        self.register_buffer("var", torch.ones(dim))
-        self.register_buffer("count", torch.zeros(()))
-        self.max_count = max_count
-        self.eps = eps
-        self.no_sync = no_sync
-
-    @torch.no_grad()
-    def update(self, x: torch.Tensor) -> None:
-        """Fold a batch's statistics into the running moments."""
-        x = x.reshape(-1, x.shape[-1]).float()
-        if not self.no_sync and self.count >= self.max_count:
-            return
-        batch_count = x.shape[0]
-        batch_mean = x.mean(0)
-        batch_var = x.var(0, unbiased=False)
-        total = self.count + batch_count
-        delta = batch_mean - self.mean
-        mean = self.mean + delta * batch_count / total
-        var = (
-            self.var * self.count
-            + batch_var * batch_count
-            + delta**2 * self.count * batch_count / total
-        ) / total
-        if self.no_sync:
-            live = self.count < self.max_count
-            self.mean.copy_(torch.where(live, mean, self.mean))
-            self.var.copy_(torch.where(live, var, self.var))
-            self.count.copy_(torch.where(live, total, self.count))
-        else:
-            self.mean.copy_(mean)
-            self.var.copy_(var)
-            self.count.copy_(total)
-
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
-        """Standardize ``x`` with the running moments."""
-        return (x - self.mean) / torch.sqrt(self.var + self.eps**2)
-
-    def std(self) -> torch.Tensor:
-        """The running standard deviation with the epsilon floor."""
-        return torch.sqrt(self.var + self.eps**2)
 
 
 def run_mlp(net: nn.Module, x: torch.Tensor, amp_dtype: torch.dtype | None) -> torch.Tensor:
@@ -119,12 +62,18 @@ class WorldModel(nn.Module):
         *,
         amp_dtype: torch.dtype | None = None,
         no_sync: bool = False,
+        feature_head: Callable[[Any, torch.Tensor, torch.Tensor | None, Aux], torch.Tensor]
+        | None = None,
+        input_dim: int | None = None,
     ):
-        """Build the zero-initialized output MLP and its three normalizers from the codec's widths."""
+        """Build the output MLP, normalizers and optional task-specific input head."""
         super().__init__()
         self.codec = codec
         self.context_dim = context_dim
-        self.in_dim = codec.feature_dim + codec.action_dim + context_dim
+        self.feature_head = feature_head
+        self.in_dim = (
+            codec.feature_dim + codec.action_dim + context_dim if input_dim is None else input_dim
+        )
         self.out_dim = codec.increment_dim
         self.net = mlp(self.in_dim, hidden, self.out_dim, act=nn.SiLU, layer_norm=True)
         output = self.net[-1]
@@ -144,12 +93,15 @@ class WorldModel(nn.Module):
         return (self.net,)
 
     def inputs(
-        self, state: Any, action: torch.Tensor, normalized_context: torch.Tensor | None
+        self,
+        state: Any,
+        action: torch.Tensor,
+        normalized_context: torch.Tensor | None,
+        aux: Aux | None = None,
     ) -> torch.Tensor:
-        """The world-model input: ``codec features || action || normalized context``.
-
-        ``normalized_context`` is ``None`` for a task without a context.
-        """
+        """The default input, or the task head's features from state, action and aux."""
+        if self.feature_head is not None:
+            return self.feature_head(state, action, normalized_context, aux or {})
         features_action = (self.codec.features(state), action)
         if normalized_context is None:
             return torch.cat(features_action, -1)
@@ -160,11 +112,12 @@ class WorldModel(nn.Module):
         state: Any,
         action: torch.Tensor,
         normalized_context: torch.Tensor | None,
+        aux: Aux | None = None,
     ) -> Any:
         """Predict one increment for the transition and integrate it with the codec."""
         prediction = run_mlp(
             self.net,
-            self.in_norm(self.inputs(state, action, normalized_context)),
+            self.in_norm(self.inputs(state, action, normalized_context, aux)),
             self.amp_dtype,
         )
         increment = prediction * self.out_norm.std() + self.out_norm.mean

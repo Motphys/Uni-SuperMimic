@@ -107,6 +107,10 @@ class RetargetMdp(MdpBase):
 | `max_step_reward` | `1.0` | the largest per-step reward; normalizes logged statistics only |
 | `aux_schema` | `{}` | per-step task tensors (a motion frame index, ...) as `{name: TensorSpec}`, stored in replay and handed to every head; a name may not shadow a record field |
 | `advance_aux(aux)` | `{}` | `aux` one imagined step later. A task whose auxiliary tensors move with the imagined step sets `aux_advance_reads_step = True` and accepts the step (`**step`, or `next_state` / `action` keyword parameters): it then receives the imagined landing state and the action that led there |
+| `dynamics_action(state, actor_output, aux)` | identity | the action consumed by both simulator and world model, plus the controller aux for imagination; collection runs actor output → exploration → clip → this head. The environment publishes the corresponding real controller aux on its records |
+| `wm_features(state, action, normalized_context, aux)` | `codec.features(state) || action || normalized_context` | world-model input features, including aux-indexed object/terrain embeddings; replay windows carry aux for this head |
+| `learned_modules` | `{}` | named task `nn.Module`s optimized with the world model, frozen during the policy gradient, snapshotted with its graph and saved under `models["task_modules"]` |
+| `extra_updates()` | `()` | callables run after `policy_update`; each returns scalar tensor metrics included in `IterationReport` and period means. A callable may use `CapturedUpdate` itself for graph replay |
 | `observe(state, previous_action, context, aux)` | `codec.features(state)` | one observation frame for the actor history |
 | `add_noise(obs)` | unchanged | the real sensors' corruption (also applied to imagined histories) |
 | `goal(state, aux)` | `None` | the current-step goal input of the actor |
@@ -218,9 +222,45 @@ muon_modules: tuple[nn.Module, ...]   # optional: the submodules whose hidden Li
 ```
 
 The forward runs inside captured graphs during collection and imagination:
-fixed shapes, no host synchronization. The EMA average covers the actor's
+fixed shapes, no host synchronization. An actor declaring `uses_aux = True`
+instead implements `forward(obs_hist, goal, aux)` and, when present,
+`update_normalizers(obs, goal, aux)`. The EMA average covers the actor's
 parameters and buffers. The default `pi_opt="muon"` needs at least three
 `nn.Linear` layers in the actor; a smaller one goes with `pi_opt="adam"`.
+
+For custom exploration, pass `exploration=Gaussian(std)` or
+`exploration=AR1(rho, scale)` to `SuperMimicLearner` instead of setting
+`action_noise_std`. AR(1) keeps its state in device buffers, resets rows at
+episode starts, and accepts scalar, per-joint or per-environment scales.
+`imag_checkpoint=True` recomputes each imagined step in backward, reducing
+activation memory at the cost of another forward; it works inside policy
+graphs and does not change the gradient operations.
+
+## Runtime and tensor operators
+
+`unisupermimic.runtime` is independent of the reference algorithm. It exports
+`CapturedUpdate`, `ReplayGuard`, `snapshot_tensors`,
+`cumprod_without_host_sync`, no-sync `RunningNorm`, exploration and
+`set_lr(optimizer, value)`. The latter fills an existing device learning-rate
+tensor instead of replacing it, as required by a capturable optimizer. Keep
+hot constants on the device, use capturable fused Adam and in-place gradient
+zeroing inside captured bodies, and list every output that must outlive the
+next replay in `clone_outputs`.
+
+`unisupermimic.training.kernels` exposes the reference math for custom loops:
+`world_model_rollout`, `world_model_error`, `imagined_step`,
+`survival_weighted_objective`, `td_lambda`, `critic_regression`,
+`clip_policy_gradients` and `policy_gradient_step`. Each is capturable; no
+inheritance from `SuperMimicLearner` is needed.
+
+When measuring a kernel change, discard the first profiled iteration
+(profiling can trigger compilation and autotuning), never overlap a timing run
+with compilation/capture on another GPU, and compare same-time A/B runs by
+environment-step count when fractional `utd` makes iterations bimodal. Do not
+trade WM optimizer steps for a larger batch on speed alone: equal-window
+comparisons can fit a worse world model. Validate eager math bitwise first,
+then graph replay, and use paired learning runs because bf16 policy gradients
+and run-to-run learning are noisy.
 
 ## Training
 
@@ -280,7 +320,7 @@ construction.
 | --- | --- |
 | Replay and schedule | `buffer_steps` (1000), `utd` (0.4), `lr` (4e-4), `lr_schedule` (`cosine`), `lr_decay_iters` (250 000) |
 | World model | `wm_hidden` ((2048, 2048, 2048)), `wm_window` (8), `wm_batches` (10), `wm_batch` (2048), `wm_opt` (`muon`) |
-| Policy | `policy_hidden` ((2048, 1024, 512, 256)), `z_dim` (32), `horizon` (32), `pi_batch` (4096), `pi_opt` (`muon`), `pi_ema` (0.0), `action_clip` (20.0), `action_noise_std` (0.0) |
+| Policy | `policy_hidden` ((2048, 1024, 512, 256)), `z_dim` (32), `horizon` (32), `imag_checkpoint` (False), `pi_batch` (4096), `pi_opt` (`muon`), `pi_ema` (0.0), `action_clip` (20.0), `action_noise_std` (0.0) |
 | Critic | `critic_hidden` ((256, 128)), `critic_epochs` (5), `critic_minibatches` (4), `no_critic` (False), `normalize_values` (True), `gamma` (0.99), `lam` (0.95) |
 | Objective | `fail_penalty` (0.0): an actor-only imagined failure penalty |
 | Loop | `warmup_steps` (0), `wm_only_iterations` (0) |
@@ -325,9 +365,11 @@ and `load(path)` are the checkpoint API (`CHECKPOINT_FORMAT = 2`):
 ```text
 format, algorithm            2, "supermimic"
 config                       the SuperMimicConfig of the run
-task                         task_spec(mdp): the codec spec and the MDP dimensions
+task                         task_spec(mdp): codec/MDP dimensions and every enabled task hook
 iteration, wall_time, sim_steps
-models                       world_model, policy (the EMA when pi_ema > 0), policy_live, critic
+models                       world_model, policy (the EMA when pi_ema > 0), policy_live, critic,
+                             task_modules (only when the task declares learned_modules)
+exploration                  exploration buffers (only when an exploration object is injected)
 value_scale, ema_updates     the critic's running target scale; the EMA call count
 optimizers                   world_model, policy, critic (full checkpoints only)
 saved_at
@@ -364,14 +406,15 @@ make test-all     # also the production backend tests of the application
 ```
 
 The library's tests live in `tests/` on a small fake task (`tests/fakes.py`)
-and on the two downstream task shapes of `tests/test_task_shapes.py`, each
-trained eagerly and replayed from CUDA graphs bit for bit; the application's in
+and on the downstream task shapes of `tests/test_task_shapes.py`, including an
+arm/object pipeline with all seven hooks, each trained eagerly and replayed
+from CUDA graphs bit for bit; the application's in
 `tasks/g1_super_mimic/tests/`. The library is layered into
 three sub-packages, each importing only from the layers below it (a test pins
 this): `unisupermimic.contracts` (what a task injects: `schema`, `codec`,
 `geometry`, `mdp`, `env`), `unisupermimic.models` (`networks`, `optim`) and
-`unisupermimic.training` (`learner`, `sink`, `replay`, `graphs`, `logger`),
-beside the top-level `config` and `inference` modules. Modules import each
+`unisupermimic.training` (`learner`, `kernels`, `sink`, `replay`, `graphs`,
+`logger`), beside the top-level `runtime`, `config` and `inference` modules. Modules import each
 other through the `unisupermimic.` prefix only, so the package can move under
 `unilab.rl.algos.supermimic` with a prefix rename when UniLab takes the
 algorithm in.

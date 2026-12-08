@@ -10,10 +10,22 @@ namespace re-exports them.
 
 from __future__ import annotations
 
+from unisupermimic.runtime import AR1, Exploration, Gaussian, RunningNorm, set_lr
 from unisupermimic.training.graphs import (
     CapturedUpdate,
+    ReplayGuard,
     cumprod_without_host_sync,
     snapshot_tensors,
+)
+from unisupermimic.training.kernels import (
+    clip_policy_gradients,
+    critic_regression,
+    imagined_step,
+    policy_gradient_step,
+    survival_weighted_objective,
+    td_lambda,
+    world_model_error,
+    world_model_rollout,
 )
 from unisupermimic.training.learner import (
     ALGORITHM,
@@ -28,19 +40,33 @@ from unisupermimic.training.sink import IterationReport, LogPeriod, SilentSink, 
 
 __all__ = [
     "ALGORITHM",
+    "AR1",
     "CHECKPOINT_FORMAT",
     "COLLECT_STAT_NAMES",
     "CapturedUpdate",
+    "Exploration",
+    "Gaussian",
     "IterationReport",
     "LogPeriod",
     "METRIC_NAMES",
     "ReplayBuffer",
+    "ReplayGuard",
+    "RunningNorm",
     "SilentSink",
     "SuperMimicLearner",
     "SuperMimicLogger",
     "TRAIN_LOG_NAME",
     "TrainingSink",
     "WINDOW_FIELDS",
+    "clip_policy_gradients",
+    "critic_regression",
     "cumprod_without_host_sync",
+    "imagined_step",
+    "policy_gradient_step",
+    "set_lr",
     "snapshot_tensors",
+    "survival_weighted_objective",
+    "td_lambda",
+    "world_model_error",
+    "world_model_rollout",
 ]

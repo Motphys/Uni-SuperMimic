@@ -32,6 +32,7 @@ from tests.fakes import (
     make_run,
 )
 from unisupermimic import (
+    AR1,
     ActorRunner,
     FloatingBaseCodec,
     IterationReport,
@@ -297,6 +298,118 @@ class ArmObjectEnv:
             {STATE_KEY: self._record(landed, previous), TRANSITION_KEY: transition},
         )
         return self.state
+
+
+# --- The manipulation shape with every downstream hook ---------------------------------------
+
+
+class PipelineMdp(ArmObjectMdp):
+    """An arm/object MDP with a controller, learned object code and structured actor input."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.object_code = nn.Linear(CONTEXT_DIM, 2, bias=False)
+
+    @property
+    def aux_schema(self) -> dict[str, TensorSpec]:
+        """The carried PD-like controller state and a per-frame reference action."""
+        return {
+            "control": TensorSpec((JOINTS,), torch.float32),
+            "reference": TensorSpec((JOINTS,), torch.float32),
+        }
+
+    def advance_aux(self, aux, *, next_state=None, action=None) -> dict:
+        """Carry the controller and reference through the imagined transition."""
+        del next_state, action
+        return dict(aux)
+
+    def dynamics_action(self, state, actor_output, aux):
+        """Filter the residual actor output, then add the reference action."""
+        del state
+        control = 0.8 * aux["control"] + 0.2 * actor_output
+        return control + aux["reference"], {"control": control, "reference": aux["reference"]}
+
+    def wm_features(self, state, action, normalized_context, aux):
+        """Add the controller state and learned object code to the default input."""
+        return torch.cat(
+            (
+                self.codec.features(state),
+                action,
+                normalized_context,
+                self.object_code(normalized_context),
+                aux["control"],
+            ),
+            -1,
+        )
+
+    @property
+    def learned_modules(self):
+        """The object code belongs to the task but is trained by the WM optimizer."""
+        return {"object_code": self.object_code}
+
+    def extra_updates(self):
+        """One task-owned fit/report hook after the policy update."""
+        return (self.object_update,)
+
+    def object_update(self):
+        """Report a task-specific scalar without taking over the learner's loop."""
+        return {"object_code_norm": self.object_code.weight.square().mean().detach()}
+
+
+class PipelineActor(nn.Module):
+    """An aux-aware actor whose normalizer update also receives the structured input."""
+
+    uses_aux = True
+
+    def __init__(self, obs_dim: int, hist: int, action_dim: int) -> None:
+        super().__init__()
+        self.net = nn.Sequential(
+            nn.Linear(obs_dim * hist + action_dim, 16), nn.Tanh(), nn.Linear(16, action_dim)
+        )
+        self.normalizer_shapes = []
+
+    def forward(self, obs_hist, goal, aux):
+        """Read the reference action beside the observation history."""
+        del goal
+        return self.net(torch.cat((obs_hist.flatten(-2), aux["reference"]), -1))
+
+    def update_normalizers(self, obs, goal, aux):
+        """Record the real batch shapes seen by the task-owned normalizer hook."""
+        del goal
+        self.normalizer_shapes.append((tuple(obs.shape), tuple(aux["reference"].shape)))
+
+
+class PipelineEnv(ArmObjectEnv):
+    """The arm/object environment publishing the pipeline's controller and reference aux."""
+
+    def __init__(self, num_envs: int = 4, device: str | torch.device = "cpu") -> None:
+        super().__init__(num_envs, device)
+        self.mdp = PipelineMdp()
+        self.control = torch.zeros(num_envs, JOINTS, device=device)
+        self.reference = torch.full((num_envs, JOINTS), 0.05, device=device)
+
+    def _record(self, state, previous_action):
+        """Add the structured per-step actor and controller inputs."""
+        return {
+            **super()._record(state, previous_action),
+            "control": self.control.clone(),
+            "reference": self.reference.clone(),
+        }
+
+    def step(self, actions):
+        """Publish the pre-step aux and advance the real controller like the imagined one."""
+        previous_control = self.control.clone()
+        next_control = actions - self.reference
+        self.control = next_control
+        state = super().step(actions)
+        transition = state.info[TRANSITION_KEY]
+        transition["control"] = previous_control
+        transition["reference"] = self.reference.clone()
+        self.control = torch.where(
+            transition["done"].unsqueeze(-1), torch.zeros_like(next_control), next_control
+        )
+        state.info[STATE_KEY]["control"] = self.control.clone()
+        return state
 
 
 # --- The retargeting shape --------------------------------------------------------------------
@@ -584,7 +697,7 @@ def _layouts() -> dict:
 
 def _assert_same_training(expected: SuperMimicLearner, actual: SuperMimicLearner) -> None:
     """Everything training moves, bit for bit: the networks, their averages and the buffer."""
-    for name in ("actor_module", "pi_avg", "wm", "critic"):
+    for name in ("actor_module", "pi_avg", "wm", "critic", "_learned_modules"):
         reference_module, module = getattr(expected, name), getattr(actual, name)
         assert (reference_module is None) == (module is None)
         if reference_module is not None:
@@ -631,6 +744,60 @@ def test_state_helpers_follow_the_state_layout(layout) -> None:
         state_slice((1,), 0, 1)
     with pytest.raises(TypeError, match=r"\(empty\)"):
         state_batch_size({})
+
+
+def _pipeline_learner(env, config, path, *, exploration=True):
+    """Build the hooked task with its own aux actor and optional AR(1) process."""
+    actor = PipelineActor(env.mdp.obs_dim, env.mdp.history_length, JOINTS)
+    process = AR1(0.5, torch.full((JOINTS,), 0.1)) if exploration else None
+    return SuperMimicLearner(
+        env, config, path, seed=SEED, actor=actor, exploration=process
+    )
+
+
+def test_downstream_pipeline_uses_every_task_hook_and_roundtrips(tmp_path) -> None:
+    config = make_config(pi_opt="adam", utd=0.25)
+    env = PipelineEnv()
+    learner = _pipeline_learner(env, config, tmp_path / "run")
+    assert learner.wm.in_dim == env.mdp.codec.feature_dim + JOINTS + CONTEXT_DIM + 2 + JOINTS
+    initial_code = env.mdp.object_code.weight.detach().clone()
+    reports = _Reports()
+    assert learner.train(run=make_run(iterations=3), sink=reports)["completed"]
+    assert not torch.equal(initial_code, env.mdp.object_code.weight)
+    assert learner.actor.normalizer_shapes
+    assert all(report.metrics["object_code_norm"] >= 0 for report in reports.reports)
+    assert reports.reports[-1].period is not None
+    assert "object_code_norm" in reports.reports[-1].period.metric_means
+    assert {"control", "reference"} <= set(learner.buffer.window_fields)
+
+    path = learner.save()
+    restored = _pipeline_learner(PipelineEnv(), config, tmp_path / "restored")
+    restored.load(path)
+    torch.testing.assert_close(
+        restored._learned_modules["object_code"].weight,
+        learner._learned_modules["object_code"].weight,
+        rtol=0,
+        atol=0,
+    )
+    torch.testing.assert_close(restored.exploration.state, learner.exploration.state, rtol=0, atol=0)
+    without_hooks = SuperMimicLearner(
+        PipelineEnv(), config, tmp_path / "without", actor=PipelineActor(
+            env.mdp.obs_dim, env.mdp.history_length, JOINTS
+        )
+    )
+    with pytest.raises(ValueError, match="another task contract"):
+        without_hooks.load(path)
+
+
+def test_imagined_step_checkpointing_preserves_training(tmp_path) -> None:
+    learners = []
+    for enabled in (False, True):
+        config = make_config(imag_checkpoint=enabled)
+        learner = SuperMimicLearner(FakeEnv(), config, tmp_path / str(enabled), seed=SEED)
+        torch.manual_seed(SEED)
+        assert learner.train(run=make_run(iterations=2))["completed"]
+        learners.append(learner)
+    _assert_same_training(learners[0], learners[1])
 
 
 def test_arm_object_trains_on_its_own_clock_actor_and_records(tmp_path) -> None:
@@ -697,7 +864,7 @@ def test_retarget_trains_on_a_tensor_state_with_a_step_aware_aux(tmp_path) -> No
     assert learner.actor.enc is None and learner._has_context is False  # the goal-less policy
     learner.collect(1)
     assert learner.obs_hist.shape == (env.num_envs, 1, DIM)
-    assert learner.buffer.window_fields == ("s", "s1", "a", "done")
+    assert learner.buffer.window_fields == ("s", "s1", "a", "phase", "done")
 
     reports = _Reports()
     run = make_run(iterations=3, log_every=1, checkpoint_every=1)
@@ -763,10 +930,11 @@ def test_retarget_trains_with_an_auxiliary_tensor_of_its_own_shape(tmp_path) -> 
     ("make_env", "exams", "pi_opt"),
     [
         (ArmObjectEnv, False, "adam"),
+        (PipelineEnv, False, "adam"),
         (RetargetEnv, True, "muon"),
         (HistoryRetargetEnv, True, "muon"),
     ],
-    ids=["arm_object", "retarget", "retarget_history_aux"],
+    ids=["arm_object", "pipeline_hooks", "retarget", "retarget_history_aux"],
 )
 def test_downstream_shapes_replay_the_cuda_graphs_bitwise(
     tmp_path, make_env, exams, pi_opt
@@ -775,6 +943,8 @@ def test_downstream_shapes_replay_the_cuda_graphs_bitwise(
     base = replace(
         make_exam_config(pi_batch=7) if exams else make_config(), pi_opt=pi_opt, utd=0.125
     )
+    if make_env is PipelineEnv:
+        base = replace(base, imag_checkpoint=True, horizon=24, pi_batch=64)
     configurations = (
         ("eager", replace(base, critic_update="eager", stats_on_device=True, **GRAPH_SWITCHES)),
         ("graph", replace(base, stats_on_device=True)),
@@ -782,14 +952,26 @@ def test_downstream_shapes_replay_the_cuda_graphs_bitwise(
     run = make_run(iterations=6, log_every=6, checkpoint_every=1000)
     trained = []
     for name, config in configurations:
+        if make_env is PipelineEnv:
+            torch.manual_seed(SEED)
         env = make_env(device="cuda")
         actor = None
-        if make_env is ArmObjectEnv:
+        exploration = None
+        if issubclass(make_env, ArmObjectEnv):
             # The task builds its own actor, so it seeds it itself.
             torch.manual_seed(SEED)
-            actor = SmallActor(env.mdp.obs_dim, env.mdp.history_length, JOINTS)
+            actor_type = PipelineActor if make_env is PipelineEnv else SmallActor
+            actor = actor_type(env.mdp.obs_dim, env.mdp.history_length, JOINTS)
+            if make_env is PipelineEnv:
+                exploration = AR1(0.5, torch.full((JOINTS,), 0.1))
         learner = SuperMimicLearner(
-            env, config, tmp_path / name, seed=SEED, device="cuda", actor=actor
+            env,
+            config,
+            tmp_path / name,
+            seed=SEED,
+            device="cuda",
+            actor=actor,
+            exploration=exploration,
         )
         reports = _Reports()
         torch.manual_seed(SEED)
@@ -797,7 +979,7 @@ def test_downstream_shapes_replay_the_cuda_graphs_bitwise(
         trained.append((learner, reports))
     (eager, eager_reports), (graph, graph_reports) = trained
     assert graph._collect_act_graph.replaying and graph._collect_post_graph.replaying
-    if make_env is ArmObjectEnv:
+    if issubclass(make_env, ArmObjectEnv):
         # The arm publishes its episode statistics late: the post-step graph was
         # re-recorded with them, and it still replays.
         assert {"ep_len", "ep_ret_norm"} <= set(graph._post_step_keys)

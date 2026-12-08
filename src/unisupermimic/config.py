@@ -20,6 +20,9 @@ class SuperMimicConfig:
     buffer_steps: int = 1000
     utd: float = 0.4
     horizon: int = 32
+    # Recompute each imagined step during backward instead of retaining its activations.
+    # This is a memory/performance switch only; the gradient operations are unchanged.
+    imag_checkpoint: bool = False
     z_dim: int = 32
     wm_hidden: tuple[int, ...] = (2048, 2048, 2048)
     policy_hidden: tuple[int, ...] = (2048, 1024, 512, 256)

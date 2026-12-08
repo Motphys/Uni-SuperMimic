@@ -2,13 +2,19 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import Any, cast
 
 import torch
 import torch.nn as nn
 
-from unisupermimic.contracts import STATE_KEY, SuperMimicActor, SuperMimicMdp, aux_specs
+from unisupermimic.contracts import (
+    STATE_KEY,
+    SuperMimicActor,
+    SuperMimicMdp,
+    aux_specs,
+    mdp_dynamics_action,
+)
 
 
 class ObservationHistory:
@@ -123,9 +129,22 @@ class ActorRunner:
 
     def act(self, record: Mapping[str, torch.Tensor]) -> torch.Tensor:
         """Return the actions of the current ``state.info[STATE_KEY]`` record, on ``device``."""
-        action = self.actor(self.obs_hist.push(self._observation(record)), self._goal(record))
+        aux = {name: record[name] for name in self._aux_names}
+        history = self.obs_hist.push(self._observation(record))
+        goal = self._goal(record)
+        if getattr(self.actor, "uses_aux", False):
+            actor_with_aux = cast(
+                "Callable[[torch.Tensor, torch.Tensor | None, dict[str, torch.Tensor]], torch.Tensor]",
+                self.actor,
+            )
+            actor_output = actor_with_aux(history, goal, aux)
+        else:
+            actor_output = self.actor(history, goal)
+        action = actor_output
         if self.action_clip is not None:
             action = torch.clamp(action, -self.action_clip, self.action_clip)
+        state = self.mdp.codec.unflatten(record["s"])
+        action, _ = mdp_dynamics_action(self.mdp, state, action, aux)
         return action
 
 
