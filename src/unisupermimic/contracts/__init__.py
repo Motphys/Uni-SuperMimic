@@ -37,6 +37,7 @@ from __future__ import annotations
 
 from unisupermimic.contracts.codec import (
     StateCodec,
+    codec_denormalize,
     state_batch_size,
     state_device,
     state_rollout,
@@ -97,6 +98,7 @@ __all__ = [
     "SuperMimicState",
     "TensorSpec",
     "aux_specs",
+    "codec_denormalize",
     "frame_fields",
     "get_supermimic_mdp",
     "mdp_dynamics_action",

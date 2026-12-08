@@ -81,7 +81,12 @@ def task_spec(mdp: SuperMimicMdp, *, actor: Any = None, exploration: Any = None)
             for name, spec in aux_specs(mdp).items()
         },
     }
+    if hasattr(mdp.codec, "error_dim"):
+        spec["error_dim"] = int(getattr(mdp.codec, "error_dim"))
     hooks: dict[str, Any] = {}
+    denormalize = getattr(mdp.codec, "denormalize", None)
+    if denormalize is not None:
+        hooks["codec_denormalize"] = f"{denormalize.__module__}.{denormalize.__qualname__}"
     for name in ("dynamics_action", "wm_features"):
         method = getattr(mdp, name, None)
         if method is not None and getattr(method, "__func__", None) is not getattr(MdpBase, name):
@@ -101,7 +106,7 @@ def task_spec(mdp: SuperMimicMdp, *, actor: Any = None, exploration: Any = None)
         hooks["actor_uses_aux"] = True
     if exploration is not None:
         description = {"type": _qualified_name(exploration)}
-        for name in ("std", "rho"):
+        for name in ("std", "rho", "uses_aux"):
             if hasattr(exploration, name):
                 description[name] = getattr(exploration, name)
         hooks["exploration"] = description

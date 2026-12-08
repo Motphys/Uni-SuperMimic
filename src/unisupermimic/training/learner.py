@@ -483,6 +483,7 @@ class SuperMimicLearner:
             config.critic_hidden,
             amp_dtype=config.amp_dtype,
             no_sync=config.no_sync,
+            act=nn.ELU if config.critic_act == "elu" else nn.SiLU,
         ).to(self.device)
         initial_info = self._state_info()
         validate_record(initial_info, self._state_schema, f"state.info['{STATE_KEY}']")
@@ -978,7 +979,13 @@ class SuperMimicLearner:
         clip = self.config.action_clip
         if self.exploration is not None:
             self.exploration.reset_rows(fresh)
-            action = self.exploration(actor_output)
+            if getattr(self.exploration, "uses_aux", False):
+                explore_with_aux = cast(
+                    "Callable[[torch.Tensor, Aux], torch.Tensor]", self.exploration
+                )
+                action = explore_with_aux(actor_output, aux)
+            else:
+                action = self.exploration(actor_output)
             if clip is not None:
                 action = torch.clamp(action, -clip, clip)
         else:
@@ -1582,6 +1589,9 @@ class SuperMimicLearner:
     def _critic_graph_tensors(self) -> list[torch.Tensor]:
         """Return the storages a captured critic graph is bound to."""
         tensors = self._critic_params + self._critic_buffers
+        tensors += [
+            parameter.grad for parameter in self._critic_params if parameter.grad is not None
+        ]
         for parameter in self._critic_params:
             state = self.opt_v.state.get(parameter)
             if state:
@@ -1747,6 +1757,11 @@ class SuperMimicLearner:
         # log point: hand out a private copy.
         return state.loss.clone()
 
+    @property
+    def critic_value_scale(self) -> tuple[torch.Tensor, torch.Tensor]:
+        """The current normalized-target mean and standard deviation for task extra updates."""
+        return self._v_mean, self._v_std
+
     def lr_at(self, iteration: int) -> float:
         """Return the learning rate of ``iteration`` under the configured schedule."""
         if self.config.lr_schedule == "constant":
@@ -1805,10 +1820,10 @@ class SuperMimicLearner:
         }
         if isinstance(self.exploration, nn.Module):
             state["exploration"] = self.exploration.state_dict()
+        if optimizers and self.pi_avg is not None:
+            state["pi_avg_n_averaged"] = self.pi_avg.n_averaged
         if optimizers and isinstance(self.config, JointAttentionConfig):
             state["rng_state"] = _capture_rng_state()
-            if self.pi_avg is not None:
-                state["pi_avg_n_averaged"] = self.pi_avg.n_averaged
             if self.config.checkpoint_replay:
                 state["replay"] = {
                     "steps": self.buffer.steps,
@@ -1843,6 +1858,8 @@ class SuperMimicLearner:
         if "optimizers" not in state:
             raise ValueError("resuming needs a checkpoint saved with its optimizer state")
         config = state["config"]
+        if config.get("critic_act", "elu") != self.config.critic_act:
+            raise ValueError("Cannot resume with a different algo.critic_act")
         policy_type = "joint" if isinstance(self.config, JointAttentionConfig) else "mlp"
         if config.get("policy_type", "mlp") != policy_type:
             raise ValueError("Cannot resume with a different algo.policy_type")

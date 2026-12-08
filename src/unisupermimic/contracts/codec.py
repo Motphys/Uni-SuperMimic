@@ -182,6 +182,16 @@ class StateCodec(Protocol[State]):
         ...
 
 
+def codec_denormalize(
+    codec: StateCodec[Any], prediction: torch.Tensor, mean: torch.Tensor, std: torch.Tensor
+) -> torch.Tensor:
+    """Call the codec's output transform, or the original scale-plus-mean fallback."""
+    method = getattr(codec, "denormalize", None)
+    if method is None:
+        return prediction * std + mean
+    return cast("torch.Tensor", method(prediction, mean, std))
+
+
 FloatingBaseState = tuple[
     torch.Tensor,
     torch.Tensor,

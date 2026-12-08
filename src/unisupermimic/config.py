@@ -27,6 +27,7 @@ class SuperMimicConfig:
     wm_hidden: tuple[int, ...] = (2048, 2048, 2048)
     policy_hidden: tuple[int, ...] = (2048, 1024, 512, 256)
     critic_hidden: tuple[int, ...] = (256, 128)
+    critic_act: Literal["elu", "silu"] = "elu"
     wm_window: int = 8
     wm_batches: int = 10
     wm_batch: int = 2048
@@ -144,6 +145,7 @@ class SuperMimicConfig:
             ("amp", ("none", "bf16")),
             ("pi_opt", ("adam", "muon")),
             ("wm_opt", ("adam", "muon")),
+            ("critic_act", ("elu", "silu")),
             ("lr_schedule", ("cosine", "constant")),
             ("critic_update", ("auto", "eager", "graph")),
         ):
@@ -230,6 +232,7 @@ class SuperMimicConfig:
             "wm_hidden",
             "policy_hidden",
             "critic_hidden",
+            "critic_act",
             "wm_window",
             "horizon",
             "amp",

@@ -69,23 +69,39 @@ class ReplayBuffer:
         """Map age-ordered time indices (zero is oldest) to storage rows."""
         return (self.ptr - self.size + age) % self.steps
 
+    def gather_windows(
+        self, start: torch.Tensor, env: torch.Tensor, window: int
+    ) -> dict[str, torch.Tensor]:
+        """Gather windows at age-ordered starts and environment rows.
+
+        Ages run from zero (oldest) to ``size - window``; out-of-range starts
+        wrap around the ring without an error. Returned fields include rewards
+        for task-owned fits in addition to the world-model window fields.
+        """
+        if not 1 <= window <= self.size:
+            raise ValueError(f"window length must be in [1, {self.size}], got {window}")
+        if start.ndim != 1 or env.shape != start.shape:
+            raise ValueError("start and env must be one-dimensional tensors of the same length")
+        ages = start.unsqueeze(-1) + torch.arange(window, device=self.device)
+        rows = self._row(ages)
+        envs = env.unsqueeze(-1).expand_as(rows)
+        out = {key: self.data[key][rows, envs] for key in (*self.window_fields, "r")}
+        done = out["done"].float()
+        mask = torch.cumprod(
+            torch.cat((torch.ones(start.shape[0], 1, device=self.device), 1 - done[:, :-1]), -1),
+            -1,
+        )
+        out["mask"] = mask
+        return out
+
     def sample_windows(self, batch: int, window: int) -> dict[str, torch.Tensor]:
         """Sample ``window``-step windows and mask transitions after episode ends."""
         if not 1 <= window <= self.size:
             raise ValueError(f"window length must be in [1, {self.size}], got {window}")
         start = torch.randint(0, self.size - window + 1, (batch,), device=self.device)
         env = torch.randint(0, self.num_envs, (batch,), device=self.device)
-        ages = start.unsqueeze(-1) + torch.arange(window, device=self.device)
-        rows = self._row(ages)
-        envs = env.unsqueeze(-1).expand_as(rows)
-        out = {key: self.data[key][rows, envs] for key in self.window_fields}
-        done = out["done"].float()
-        mask = torch.cumprod(
-            torch.cat((torch.ones(batch, 1, device=self.device), 1 - done[:, :-1]), -1),
-            -1,
-        )
-        out["mask"] = mask
-        return out
+        gathered = self.gather_windows(start, env, window)
+        return {key: gathered[key] for key in (*self.window_fields, "mask")}
 
     def sample_starts(
         self,
