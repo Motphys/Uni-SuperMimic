@@ -43,9 +43,12 @@ class ReplayBuffer:
         missing = [name for name in REQUIRED_FIELDS if name not in self.fields]
         if missing:
             raise ValueError(f"ReplayBuffer schema is missing the fields {missing}")
-        self.window_fields = ("s", "s1", "a") + (("xi",) if "xi" in self.fields else ()) + ("done",)
         self.frame_fields = tuple(
             name for name in self.fields if name not in TRANSITION_ONLY_FIELDS
+        )
+        aux_fields = tuple(name for name in self.frame_fields if name not in ("s", "xi", "a_prev"))
+        self.window_fields = (
+            ("s", "s1", "a") + (("xi",) if "xi" in self.fields else ()) + aux_fields + ("done",)
         )
         self.data = {}
         for key, spec in self.fields.items():

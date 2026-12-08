@@ -81,6 +81,7 @@ The contract, the configuration and the checkpoint format are documented in [doc
 src/unisupermimic/                 # the library (PyPI: unisupermimic)
 │   ├── config.py                  # SuperMimicConfig, RunConfig
 │   ├── inference.py               # Observation histories and the inference actor
+│   ├── runtime.py                 # Algorithm-independent graphs, normalization, exploration, LR
 │   ├── contracts/                 # what a task injects (re-exported as unisupermimic.contracts)
 │   │   ├── schema.py              # Published records, task spec, checkpoint contract checks
 │   │   ├── codec.py               # StateCodec protocol and FloatingBaseCodec
@@ -92,6 +93,7 @@ src/unisupermimic/                 # the library (PyPI: unisupermimic)
 │   │   └── optim.py               # MuonAdam
 │   └── training/                  # the learner and what it trains with
 │       ├── learner.py             # SuperMimicLearner: collect, updates, train loop, checkpoints
+│       ├── kernels.py             # Public, capturable tensor operators for custom loops
 │       ├── sink.py                # TrainingSink protocol and IterationReport
 │       ├── replay.py              # Device-resident replay buffer
 │       ├── graphs.py              # Explicit CUDA-graph replay

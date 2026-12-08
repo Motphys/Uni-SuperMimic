@@ -54,14 +54,22 @@ def aux_specs(mdp: SuperMimicMdp) -> dict[str, TensorSpec]:
     return specs
 
 
-def task_spec(mdp: SuperMimicMdp) -> dict[str, Any]:
+def _qualified_name(value: Any) -> str:
+    """A stable task-hook name for checkpoint compatibility checks."""
+    value_type = value if isinstance(value, type) else type(value)
+    return f"{value_type.__module__}.{value_type.__qualname__}"
+
+
+def task_spec(mdp: SuperMimicMdp, *, actor: Any = None, exploration: Any = None) -> dict[str, Any]:
     """The task-side facts a checkpoint must match to be loaded or evaluated on ``mdp``.
 
-    Covers the codec (its state layout and flag), the actor's input and goal
-    dimensions, the history length and the auxiliary schema: everything that
-    changes what the saved networks compute, independent of ``SuperMimicConfig``.
+    Covers the codec, actor input, auxiliary schema and every enabled extension
+    hook. Default hooks add no keys, keeping checkpoints of the original
+    contract compatible with learners that still provide those defaults.
     """
-    return {
+    from unisupermimic.contracts.mdp import MdpBase
+
+    spec = {
         **mdp.codec.spec(),
         "context_dim": mdp.context_dim,
         "obs_dim": mdp.obs_dim,
@@ -73,6 +81,33 @@ def task_spec(mdp: SuperMimicMdp) -> dict[str, Any]:
             for name, spec in aux_specs(mdp).items()
         },
     }
+    hooks: dict[str, Any] = {}
+    for name in ("dynamics_action", "wm_features"):
+        method = getattr(mdp, name, None)
+        if method is not None and getattr(method, "__func__", None) is not getattr(MdpBase, name):
+            hooks[name] = f"{method.__module__}.{method.__qualname__}"
+    learned = dict(getattr(mdp, "learned_modules", {}))
+    if learned:
+        hooks["learned_modules"] = {
+            name: _qualified_name(module) for name, module in learned.items()
+        }
+    extra_hook = getattr(mdp, "extra_updates", None)
+    extra_updates = tuple(extra_hook()) if extra_hook is not None else ()
+    if extra_updates:
+        hooks["extra_updates"] = [
+            getattr(update, "__qualname__", _qualified_name(update)) for update in extra_updates
+        ]
+    if actor is not None and getattr(actor, "uses_aux", False):
+        hooks["actor_uses_aux"] = True
+    if exploration is not None:
+        description = {"type": _qualified_name(exploration)}
+        for name in ("std", "rho"):
+            if hasattr(exploration, name):
+                description[name] = getattr(exploration, name)
+        hooks["exploration"] = description
+    if hooks:
+        spec["hooks"] = hooks
+    return spec
 
 
 def spec_mismatches(saved: Any, current: Any, prefix: str = "") -> list[str]:

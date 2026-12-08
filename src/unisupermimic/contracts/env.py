@@ -29,7 +29,9 @@ class SuperMimicActor(Protocol):
     imagination: it must keep fixed shapes and must not synchronize with the
     host. An actor with input normalizers may also define
     ``update_normalizers(obs, goal)``; the learner calls it once per collected
-    step before the forward when it exists.
+    step before the forward when it exists. An actor that declares
+    ``uses_aux = True`` instead receives ``forward(obs_hist, goal, aux)`` and
+    ``update_normalizers(obs, goal, aux)`` in collection and imagination.
     """
 
     def forward(self, obs_hist: torch.Tensor, goal: torch.Tensor | None) -> torch.Tensor:

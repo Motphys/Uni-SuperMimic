@@ -44,10 +44,22 @@ if TYPE_CHECKING:
         run_mlp,
     )
     from unisupermimic.models.optim import MuonAdam
+    from unisupermimic.runtime import AR1, Exploration, Gaussian, set_lr
     from unisupermimic.training.graphs import (
         CapturedUpdate,
+        ReplayGuard,
         cumprod_without_host_sync,
         snapshot_tensors,
+    )
+    from unisupermimic.training.kernels import (
+        clip_policy_gradients,
+        critic_regression,
+        imagined_step,
+        policy_gradient_step,
+        survival_weighted_objective,
+        td_lambda,
+        world_model_error,
+        world_model_rollout,
     )
     from unisupermimic.training.learner import ALGORITHM, CHECKPOINT_FORMAT, SuperMimicLearner
     from unisupermimic.training.logger import SuperMimicLogger
@@ -58,14 +70,17 @@ __version__ = "0.1.2"
 
 _LAZY_ATTRS: dict[str, str] = {
     "ALGORITHM": "unisupermimic.training.learner",
+    "AR1": "unisupermimic.runtime",
     "ActorRunner": "unisupermimic.inference",
     "CHECKPOINT_FORMAT": "unisupermimic.training.learner",
     "CapturedUpdate": "unisupermimic.training.graphs",
     "Critic": "unisupermimic.models.networks",
     "ExamEnv": "unisupermimic.contracts.env",
+    "Exploration": "unisupermimic.runtime",
     "FloatingBaseCodec": "unisupermimic.contracts.codec",
     "flatten_state": "unisupermimic.contracts.codec",
     "FloatingBaseState": "unisupermimic.contracts.codec",
+    "Gaussian": "unisupermimic.runtime",
     "IterationReport": "unisupermimic.training.sink",
     "LogPeriod": "unisupermimic.training.sink",
     "MarginExamEnv": "unisupermimic.contracts.env",
@@ -73,10 +88,12 @@ _LAZY_ATTRS: dict[str, str] = {
     "MdpBase": "unisupermimic.contracts.mdp",
     "MuonAdam": "unisupermimic.models.optim",
     "mlp": "unisupermimic.models.networks",
+    "policy_gradient_step": "unisupermimic.training.kernels",
     "ObservationHistory": "unisupermimic.inference",
     "JointTokenPolicy": "unisupermimic.models.networks",
     "Policy": "unisupermimic.models.networks",
     "ReplayBuffer": "unisupermimic.training.replay",
+    "ReplayGuard": "unisupermimic.training.graphs",
     "RunConfig": "unisupermimic.config",
     "RunningNorm": "unisupermimic.models.networks",
     "SilentSink": "unisupermimic.training.sink",
@@ -92,21 +109,32 @@ _LAZY_ATTRS: dict[str, str] = {
     "TrainingSink": "unisupermimic.training.sink",
     "unflatten_state": "unisupermimic.contracts.codec",
     "WorldModel": "unisupermimic.models.networks",
+    "clip_policy_gradients": "unisupermimic.training.kernels",
+    "critic_regression": "unisupermimic.training.kernels",
     "cumprod_without_host_sync": "unisupermimic.training.graphs",
+    "imagined_step": "unisupermimic.training.kernels",
     "run_mlp": "unisupermimic.models.networks",
+    "set_lr": "unisupermimic.runtime",
     "snapshot_tensors": "unisupermimic.training.graphs",
+    "survival_weighted_objective": "unisupermimic.training.kernels",
+    "td_lambda": "unisupermimic.training.kernels",
+    "world_model_error": "unisupermimic.training.kernels",
+    "world_model_rollout": "unisupermimic.training.kernels",
 }
 
 __all__ = [
     "__version__",
     "ALGORITHM",
+    "AR1",
     "ActorRunner",
     "CHECKPOINT_FORMAT",
     "CapturedUpdate",
     "Critic",
     "ExamEnv",
+    "Exploration",
     "FloatingBaseCodec",
     "FloatingBaseState",
+    "Gaussian",
     "IterationReport",
     "LogPeriod",
     "MarginExamEnv",
@@ -116,6 +144,7 @@ __all__ = [
     "JointTokenPolicy",
     "Policy",
     "ReplayBuffer",
+    "ReplayGuard",
     "RunConfig",
     "RunningNorm",
     "SilentSink",
@@ -130,13 +159,22 @@ __all__ = [
     "TensorSpec",
     "TrainingSink",
     "WorldModel",
+    "clip_policy_gradients",
+    "critic_regression",
     "cumprod_without_host_sync",
     "flatten_state",
+    "imagined_step",
     "invariant_features",
     "mlp",
+    "policy_gradient_step",
     "run_mlp",
+    "set_lr",
     "snapshot_tensors",
+    "survival_weighted_objective",
+    "td_lambda",
     "unflatten_state",
+    "world_model_error",
+    "world_model_rollout",
 ]
 
 
