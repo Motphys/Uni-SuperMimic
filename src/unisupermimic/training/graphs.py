@@ -8,8 +8,10 @@ of them changes what runs.
 from __future__ import annotations
 
 import ctypes
+import gc
 import warnings
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager
 from typing import Any
 
 import torch
@@ -32,6 +34,22 @@ def capture_stream(warmup: torch.cuda.Stream) -> torch.cuda.Stream | None:
     Capturing on the stream the warm-ups just ran on finds every workspace in place.
     """
     return warmup if is_rocm() else None
+
+
+@contextmanager
+def _override_stale_capture_stream() -> Iterator[None]:
+    """Redirect stale autograd streams during capture, restoring the process-global setting."""
+    set_override = getattr(torch.autograd.graph, "set_override_stale_capture_stream", None)
+    if set_override is None:  # PyTorch before 2.13
+        yield
+        return
+    get_override = getattr(torch._C, "_override_stale_capture_stream", None)
+    previous = get_override() if get_override is not None else False
+    set_override(True)
+    try:
+        yield
+    finally:
+        set_override(previous)
 
 
 # Graphs of about 20k nodes crash the ROCm 7.2 runtime on replay (a use-after-free in its
@@ -313,7 +331,9 @@ class CapturedUpdate:
             # Drop the previous outputs first: their autograd graph keeps the parameters'
             # AccumulateGrad nodes bound to the default stream, which the backward below
             # runs on other streams (PyTorch warns and inserts stream synchronizations).
+            # A reference cycle can keep that graph alive until the cyclic collector runs.
             self.outputs = None
+            gc.collect()
             with torch.cuda.stream(side):
                 for _ in range(3):
                     self.outputs = None
@@ -322,8 +342,9 @@ class CapturedUpdate:
                 self.outputs = None
             torch.cuda.current_stream(device).wait_stream(side)
             graph = torch.cuda.CUDAGraph(keep_graph=is_rocm())  # kept: its size is checked below
-            with torch.cuda.graph(graph, stream=capture_stream(side)):
-                self.outputs = self.body(self.inputs)
+            with _override_stale_capture_stream():
+                with torch.cuda.graph(graph, stream=capture_stream(side)):
+                    self.outputs = self.body(self.inputs)
         finally:
             if restore is not None:
                 restore()
