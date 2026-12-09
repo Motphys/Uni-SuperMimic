@@ -41,21 +41,11 @@ jobs:
           uv run --no-sync interrogate src/unisupermimic
       - name: Library tests
         run: uv run --no-sync pytest tests -m 'not slow'
-      - name: The wheel carries the library and nothing else
+      - name: Build and inspect workspace distributions
         run: |
-          uv build --out-dir dist
+          uv build --all-packages --clear --out-dir dist
           uvx --from twine twine check dist/*
-          uv run --no-sync python - <<'PY'
-          import glob, zipfile
-          wheel = glob.glob('dist/*.whl')[0]
-          names = set(zipfile.ZipFile(wheel).namelist())
-          assert 'unisupermimic/py.typed' in names, 'py.typed missing'
-          for entry in ('unisupermimic/training/learner.py', 'unisupermimic/contracts/schema.py', 'unisupermimic/models/__init__.py'):
-              assert entry in names, f'library modules missing: {entry}'
-          stray = sorted(n for n in names if 'unisupermimic_g1' in n or '/tasks/' in n or '/conf/' in n)
-          assert not stray, f'application files in the library wheel: {stray}'
-          print('wheel payload ok:', wheel)
-          PY
+          uv run --no-sync python tools/check_dist.py dist
 
   application:
     name: Application checks and tests (CPU, MuJoCo backend)

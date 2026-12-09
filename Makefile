@@ -19,9 +19,11 @@ test:
 test-all:
 	uv run pytest -m ''
 
-# Build the library distribution (sdist and wheel) into dist/.
+# Build the library and application distributions (sdists and wheels) into dist/.
 build:
-	uv build
+	uv build --all-packages --clear --out-dir dist
+	uvx --from twine twine check dist/*
+	uv run --no-sync python tools/check_dist.py dist
 
 # Regenerate the ROCm dependency profile from pyproject.toml.
 rocm-profile:

@@ -1,15 +1,12 @@
 """Tests for SuperMimic reference-ghost video rendering."""
 
-from pathlib import Path
-
 import numpy as np
 import pytest
 import torch
 
 from unisupermimic_g1.tasks.g1_super_mimic import render
 
-# ``DEFAULT_SCENE`` is relative to the repository root (tests run from there).
-SCENE = Path(__file__).resolve().parents[4] / render.DEFAULT_SCENE
+SCENE = render.DEFAULT_SCENE
 
 
 def test_flattened_qpos_extracts_root_and_joint_positions() -> None:

@@ -16,6 +16,7 @@ from unilab.envs.manager_based_rl_env import ManagerBasedRlEnvCfg
 
 from unisupermimic import RunConfig, SuperMimicConfig
 from unisupermimic.joint_attention import JointAttentionConfig
+from unisupermimic_g1.asset_paths import DEFAULT_MODEL, DEFAULT_SCENE
 from unisupermimic_g1.scripts.train_supermimic import (
     _motion_count,
     build_env_override,
@@ -173,6 +174,35 @@ def test_eval_override_only_changes_evaluation_lifecycle() -> None:
     assert override["observations"]["policy"]["enable_corruption"] is False
     assert cfg.env.commands.motion.eval_mode is False
     assert cfg.env.commands.motion.reset_noise is True
+
+
+def test_default_models_resolve_to_installed_package_outside_checkout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    cfg = _compose("mujoco")
+
+    override = build_env_override(cfg)
+
+    assert override["scene"]["model_file"] == str(DEFAULT_SCENE)
+    assert override["commands"]["motion"]["mjcf_path"] == str(DEFAULT_MODEL)
+    assert DEFAULT_SCENE.is_file()
+    assert DEFAULT_MODEL.is_file()
+    assert cfg.env.scene.model_file.startswith("tasks/g1_super_mimic/")
+    assert cfg.env.commands.motion.mjcf_path.startswith("tasks/g1_super_mimic/")
+
+
+def test_custom_model_paths_are_preserved(tmp_path: Path) -> None:
+    scene = tmp_path / "custom_scene.xml"
+    model = tmp_path / "custom_model.xml"
+    cfg = _compose("mujoco")
+    OmegaConf.update(cfg, "env.scene.model_file", str(scene))
+    OmegaConf.update(cfg, "env.commands.motion.mjcf_path", str(model))
+
+    override = build_env_override(cfg)
+
+    assert override["scene"]["model_file"] == str(scene)
+    assert override["commands"]["motion"]["mjcf_path"] == str(model)
 
 
 def test_motion_count_reads_compact_metadata(tmp_path: Path) -> None:

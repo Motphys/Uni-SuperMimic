@@ -15,6 +15,7 @@ import torch
 from unisupermimic.contracts import STATE_KEY, TRANSITION_KEY
 from unisupermimic.contracts.geometry import mat_to_quat
 from unisupermimic.inference import ActorRunner
+from unisupermimic_g1.asset_paths import DEFAULT_SCENE
 from unisupermimic_g1.tasks.g1_super_mimic.env import SUPPORTED_BACKENDS
 from unisupermimic_g1.tasks.g1_super_mimic.evaluate import load_policy, make_eval_env
 from unisupermimic_g1.tasks.g1_super_mimic.mdp import MDP
@@ -23,9 +24,6 @@ if TYPE_CHECKING:
     from unisupermimic_g1.tasks.g1_super_mimic.env import SuperMimicManagerBasedRlEnv
 
 CONTROL_FPS = 50
-DEFAULT_SCENE = Path(
-    "tasks/g1_super_mimic/src/unisupermimic_g1/assets/robots/g1/scene_supermimic.xml"
-)
 
 
 def flattened_qpos(state: torch.Tensor) -> torch.Tensor:

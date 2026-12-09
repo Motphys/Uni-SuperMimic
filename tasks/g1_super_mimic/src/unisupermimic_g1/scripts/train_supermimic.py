@@ -28,6 +28,7 @@ from unilab.utils.device import get_default_device
 
 from unisupermimic import RunConfig, SuperMimicConfig, SuperMimicLearner, SuperMimicLogger
 from unisupermimic.joint_attention import JointAttentionConfig
+from unisupermimic_g1.asset_paths import resolve_mjcf_path, resolve_scene_path
 from unisupermimic_g1.sim2sim import extract_contract_snapshot
 from unisupermimic_g1.tasks.g1_super_mimic.motion import compact_motion_clip_count
 
@@ -107,6 +108,14 @@ def build_env_override(
     override: dict[str, Any] = EnvConfigAdapter(
         cfg, root_dir=Path.cwd()
     ).build_task_env_cfg_override()
+    scene = dict(override["scene"])
+    scene["model_file"] = resolve_scene_path(scene["model_file"])
+    override["scene"] = scene
+    commands = dict(override["commands"])
+    motion = dict(commands["motion"])
+    motion["mjcf_path"] = resolve_mjcf_path(motion["mjcf_path"])
+    commands["motion"] = motion
+    override["commands"] = commands
     override = apply_collector_tensor_device_override(
         override,
         str(cfg.training.sim_backend),
@@ -115,12 +124,8 @@ def build_env_override(
     )
     if not eval_mode:
         return override
-    commands = dict(override["commands"])
-    motion = dict(commands["motion"])
     motion["eval_mode"] = True
     motion["reset_noise"] = False
-    commands["motion"] = motion
-    override["commands"] = commands
     override["auto_reset"] = True
     # Deterministic evaluation keeps the selected-row reset lifecycle: the
     # fixed-shape autoreset draws RNG every step (steps without a done row
