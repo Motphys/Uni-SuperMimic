@@ -3,7 +3,7 @@
 UniSuperMimic follows [Semantic Versioning](https://semver.org/). Every user-visible change lands under `Unreleased` with an English entry followed by its Chinese translation; release maintainers rename the section at release time.
 UniSuperMimic 遵循[语义化版本](https://semver.org/)。每项用户可见的变更先记录在 `Unreleased` 下（英文在前、中文在后），发版时由维护者改写为版本号。
 
-## Unreleased
+## 0.1.5 (2026-12-09)
 
 ### Added / 新增
 

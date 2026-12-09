@@ -12,7 +12,7 @@ source-exclude = [
 
 [project]
 name = "unisupermimic-g1"
-version = "0.1.4"
+version = "0.1.5"
 description = "G1 whole-body motion tracking with SuperMimic: the reference application of the unisupermimic library"
 # The license text and the third-party notices live at the repository root (LICENSE, LICENSES/).
 license = "Apache-2.0"
