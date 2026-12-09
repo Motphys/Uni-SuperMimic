@@ -16,7 +16,7 @@
 UniSuperMimic 由两部分组成，把 [SuperMimic](https://supermimic.github.io) 带到 **UniLab** 上：
 
 - **`unisupermimic`**：可通过 pip 安装的库，内容是 learner 本身——一个可微世界模型、想象 rollout、critic 与策略，以及完整的训练循环（每次更新都以 CUDA 图重放、设备端统计、异步读取指标、检查点）。任何满足契约的任务都能在它上面训练；状态布局、可微奖励和目标由任务自己决定。库不导入 UniLab 的任何东西：别的框架的环境（mjlab 或你自己的仿真器）通过一个小适配器接入。
-- **G1 参考应用**（`tasks/g1_super_mimic`，发行版名 `unisupermimic-g1`）：Unitree G1 全身运动跟踪，支持 **mjwarp、MuJoCo 和 Motrix** 后端，包含覆盖 40 段 LAFAN1 与 129,487 段 BONES-SEED 紧凑动作库的数据管线，以及训练和确定性全库评估入口。它既是这个库的第一个使用者，也是它的验收用例。
+- **G1 参考应用**（`tasks`，发行版名 `unisupermimic-g1`）：Unitree G1 全身运动跟踪，支持 **mjwarp、MuJoCo 和 Motrix** 后端，包含覆盖 40 段 LAFAN1 与 129,487 段 BONES-SEED 紧凑动作库的数据管线，以及训练和确定性全库评估入口。它既是这个库的第一个使用者，也是它的验收用例。
 
 ### 特性亮点
 
@@ -73,7 +73,7 @@ learner.train(run=RunConfig(iterations=8000), sink=SuperMimicLogger(env_name="G1
 policy = learner.pi_avg.module  # 部署用的（EMA）策略；codec 与 MDP 负责回放它
 ```
 
-契约、配置和检查点格式见 [docs/library.md](docs/library.md)（英文）；`tasks/g1_super_mimic` 下的 G1 应用是一份完整、带注释的示例。
+契约、配置和检查点格式见 [docs/library.md](docs/library.md)（英文）；`tasks` 下的 G1 应用是一份完整、带注释的示例。
 
 ## 仓库结构
 
@@ -97,10 +97,10 @@ src/unisupermimic/                 # 库（PyPI：unisupermimic）
 │       ├── graphs.py              # 显式 CUDA 图重放
 │       └── logger.py              # SuperMimicLogger：Rich / TensorBoard / CSV sink
 tests/                             # 库的测试（假任务、CUDA 图、检查点）
-tasks/g1_super_mimic/              # G1 应用（发行版：unisupermimic-g1）
+tasks/                           # G1 应用（发行版：unisupermimic-g1）
 │   ├── src/unisupermimic_g1/
-│   │   ├── tasks/g1_super_mimic/  # Manager-Based 任务：command/action/DR terms、MDP 头、FK
-│   │   │                          # 环境、评估、渲染
+│   │   ├── env.py, mdp.py         # Manager-Based 环境、运动和 MDP terms
+│   │   ├── evaluate.py, render.py # 确定性评估与渲染
 │   │   ├── conf/supermimic/       # Hydra 配置
 │   │   ├── scripts/train_supermimic.py
 │   │   ├── data/boneseed.py       # BONES-SEED 下载/转换/过滤/打包命令行入口
@@ -265,7 +265,7 @@ uv run unisupermimic-train \
   training.log_dir=runs/supermimic_motrix_001
 ```
 
-续训或评估 MuJoCo、Motrix run 时，使用与训练相同的 `task=g1_super_mimic/<backend>` 覆盖。三个后端使用相同的摩擦、质心和关节偏置域随机化。其他配置覆盖使用 Hydra 语法，例如快速 smoke 可覆盖 `algo.num_envs`、`algo.iterations`、`algo.wm_hidden`、`algo.policy_hidden` 和 `algo.compile=false`。默认完整配置见 `tasks/g1_super_mimic/src/unisupermimic_g1/conf/supermimic/config.yaml`。
+续训或评估 MuJoCo、Motrix run 时，使用与训练相同的 `task=g1_super_mimic/<backend>` 覆盖。三个后端使用相同的摩擦、质心和关节偏置域随机化。其他配置覆盖使用 Hydra 语法，例如快速 smoke 可覆盖 `algo.num_envs`、`algo.iterations`、`algo.wm_hidden`、`algo.policy_hidden` 和 `algo.compile=false`。默认完整配置见 `tasks/src/unisupermimic_g1/conf/supermimic/config.yaml`。
 
 默认优化器仍为 Adam。如需对 policy 和 world model 的隐藏层权重矩阵启用 Muon（输入/输出层、向量参数、normalizer 与 critic 仍使用 Adam），添加：
 

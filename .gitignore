@@ -17,5 +17,5 @@ runs/
 outputs/
 /data
 *.pt
-tasks/g1_super_mimic/src/unisupermimic_g1/assets/robots/g1/assets
-tasks/g1_super_mimic/src/unisupermimic_g1/assets/motions
+tasks/src/unisupermimic_g1/assets/robots/g1/assets
+tasks/src/unisupermimic_g1/assets/motions

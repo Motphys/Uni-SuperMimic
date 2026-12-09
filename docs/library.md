@@ -17,7 +17,7 @@ only when the task has it:
 | an **actor** (optional) | task | the default `Policy`, goal-conditioned or goal-less |
 | the learner, replay, optimizer, graphs, checkpoints, loop | — | `SuperMimicLearner`, `ReplayBuffer`, `MuonAdam`, `CapturedUpdate` |
 
-The G1 application under [`tasks/g1_super_mimic`](../tasks/g1_super_mimic) is a
+The G1 application under [`tasks`](../tasks) is a
 complete example (a floating-base robot tracking a motion); this page is the
 reference, and [`tests/test_task_shapes.py`](../tests/test_task_shapes.py) holds
 two more in full: a fixed-base arm holding an object and a one-tensor retargeting
@@ -176,7 +176,7 @@ be an integer scalar. Integer fields may arrive as `int32` or `int64`.
 Captured CUDA graphs inside the environment replay recorded device work only,
 so an environment that captures its reset segment publishes through persistent
 tensors (see the G1 environment's fixed-address carriers in
-`tasks/g1_super_mimic/src/unisupermimic_g1/tasks/g1_super_mimic/env.py`).
+`tasks/src/unisupermimic_g1/env.py`).
 
 Exams (`SuperMimicConfig.exam_frac`) need the `ExamEnv` hook
 `enable_supermimic_exams(num_rows)`; margin mode (`exam_margin`) also needs
@@ -421,7 +421,7 @@ The library's tests live in `tests/` on a small fake task (`tests/fakes.py`)
 and on the downstream task shapes of `tests/test_task_shapes.py`, including an
 arm/object pipeline with all seven hooks, each trained eagerly and replayed
 from CUDA graphs bit for bit; the application's in
-`tasks/g1_super_mimic/tests/`. The library is layered into
+`tasks/tests/`. The library is layered into
 three sub-packages, each importing only from the layers below it (a test pins
 this): `unisupermimic.contracts` (what a task injects: `schema`, `codec`,
 `geometry`, `mdp`, `env`), `unisupermimic.models` (`networks`, `optim`) and
