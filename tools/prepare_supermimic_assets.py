@@ -18,7 +18,7 @@ import tempfile
 import xml.etree.ElementTree as ET
 from pathlib import Path, PurePosixPath
 
-from unisupermimic_g1.tasks.g1_super_mimic.robot import (
+from unisupermimic_g1.robot import (
     COLLISION_GEOM_NAMES,
     DAMPING_RATIO,
     G1_JOINT_NAMES,

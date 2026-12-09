@@ -18,7 +18,7 @@ from unisupermimic_g1.data.boneseed import (
     name_filter,
     pack_library,
 )
-from unisupermimic_g1.tasks.g1_super_mimic.robot import (
+from unisupermimic_g1.robot import (
     G1_JOINT_NAMES,
     TRACKED_BODIES,
 )

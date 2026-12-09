@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 import torch
 
-from unisupermimic_g1.tasks.g1_super_mimic import render
+from unisupermimic_g1 import render
 
 SCENE = render.DEFAULT_SCENE
 

@@ -18,11 +18,11 @@ from omegaconf import OmegaConf
 from unisupermimic import CHECKPOINT_FORMAT, JointTokenPolicy, Policy
 from unisupermimic.contracts import STATE_KEY, TRANSITION_KEY, spec_mismatches, task_spec
 from unisupermimic.inference import ActorRunner
-from unisupermimic_g1.tasks.g1_super_mimic.env import SUPPORTED_BACKENDS
-from unisupermimic_g1.tasks.g1_super_mimic.mdp import MAX_STEP_REWARD, MDP
+from unisupermimic_g1.env import SUPPORTED_BACKENDS
+from unisupermimic_g1.mdp import MAX_STEP_REWARD, MDP
 
 if TYPE_CHECKING:
-    from unisupermimic_g1.tasks.g1_super_mimic.env import SuperMimicManagerBasedRlEnv
+    from unisupermimic_g1.env import SuperMimicManagerBasedRlEnv
 
 EVAL_CSV_FIELDS = (
     "iteration",

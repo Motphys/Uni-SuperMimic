@@ -101,8 +101,8 @@ src/unisupermimic/                 # the library (PyPI: unisupermimic)
 tests/                             # library tests (fake task, graphs, checkpoints)
 tasks/g1_super_mimic/              # the G1 application (distribution: unisupermimic-g1)
 │   ├── src/unisupermimic_g1/
-│   │   ├── tasks/g1_super_mimic/  # Manager-Based task: command/action/DR terms, MDP heads, FK
-│   │   │                          # environment, evaluation, rendering
+│   │   ├── env.py, mdp.py         # Manager-Based environment, motion and MDP terms
+│   │   ├── evaluate.py, render.py # Deterministic evaluation and rendering
 │   │   ├── conf/supermimic/       # Hydra configuration
 │   │   ├── scripts/train_supermimic.py
 │   │   ├── data/boneseed.py       # BONES-SEED download/convert/filter/pack CLI

@@ -5,8 +5,8 @@ from pathlib import Path
 import pytest
 import torch
 
-from unisupermimic_g1.tasks.g1_super_mimic.kinematics import G1Kinematics
-from unisupermimic_g1.tasks.g1_super_mimic.motion import MotionLib
+from unisupermimic_g1.kinematics import G1Kinematics
+from unisupermimic_g1.motion import MotionLib
 
 ROOT = Path(__file__).resolve().parents[4]
 MOTIONS = ROOT / "tasks/g1_super_mimic/src/unisupermimic_g1/assets/motions/g1/lafan1_supermimic"

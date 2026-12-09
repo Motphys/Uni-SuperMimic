@@ -29,8 +29,8 @@ from unilab.utils.device import get_default_device
 from unisupermimic import RunConfig, SuperMimicConfig, SuperMimicLearner, SuperMimicLogger
 from unisupermimic.joint_attention import JointAttentionConfig
 from unisupermimic_g1.asset_paths import resolve_mjcf_path, resolve_scene_path
+from unisupermimic_g1.motion import compact_motion_clip_count
 from unisupermimic_g1.sim2sim import extract_contract_snapshot
-from unisupermimic_g1.tasks.g1_super_mimic.motion import compact_motion_clip_count
 
 # ``algo.*`` keys of this application that are not learner settings: the run controls
 # (mapped to ``RunConfig``) and checkpoint selection. The task's own settings (goal

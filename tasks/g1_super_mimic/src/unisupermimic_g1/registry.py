@@ -3,7 +3,7 @@
 from unilab.base import registry
 from unilab.envs import ManagerBasedRlEnvCfg
 
-from unisupermimic_g1.tasks.g1_super_mimic.env import (
+from unisupermimic_g1.env import (
     SUPPORTED_BACKENDS,
     make_supermimic_env,
 )

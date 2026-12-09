@@ -20,7 +20,7 @@ import numpy as np
 import torch
 
 from unisupermimic_g1.asset_paths import DEFAULT_MODEL
-from unisupermimic_g1.tasks.g1_super_mimic.robot import G1_JOINT_NAMES
+from unisupermimic_g1.robot import G1_JOINT_NAMES
 
 REPO_ID = "bones-studio/seed"
 ARCHIVE_NAME = "g1.tar.gz"

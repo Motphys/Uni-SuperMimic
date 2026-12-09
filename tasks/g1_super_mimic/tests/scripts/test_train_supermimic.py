@@ -17,6 +17,7 @@ from unilab.envs.manager_based_rl_env import ManagerBasedRlEnvCfg
 from unisupermimic import RunConfig, SuperMimicConfig
 from unisupermimic.joint_attention import JointAttentionConfig
 from unisupermimic_g1.asset_paths import DEFAULT_MODEL, DEFAULT_SCENE
+from unisupermimic_g1.env import SUPPORTED_BACKENDS
 from unisupermimic_g1.scripts.train_supermimic import (
     _motion_count,
     build_env_override,
@@ -27,7 +28,6 @@ from unisupermimic_g1.scripts.train_supermimic import (
     resolve_supermimic_checkpoint,
 )
 from unisupermimic_g1.sim2sim import extract_contract_snapshot, restore_contract
-from unisupermimic_g1.tasks.g1_super_mimic.env import SUPPORTED_BACKENDS
 
 
 def _compose(backend: str = "mjwarp", *, recipe: str = "config") -> Any:

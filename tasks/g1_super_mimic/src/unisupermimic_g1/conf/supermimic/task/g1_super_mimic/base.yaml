@@ -72,24 +72,24 @@ env:
       enable_corruption: false
       terms:
         obs:
-          func: unisupermimic_g1.tasks.g1_super_mimic.manager_terms.supermimic_obs
+          func: unisupermimic_g1.manager_terms.supermimic_obs
           params: {command_name: motion}
     future:
       enable_corruption: false
       terms:
         goal:
-          func: unisupermimic_g1.tasks.g1_super_mimic.manager_terms.supermimic_goal
+          func: unisupermimic_g1.manager_terms.supermimic_goal
           params:
             command_name: motion
             num_frames: ${env.commands.motion.goal_frames}
   actions:
     joint_pos:
-      _target_: unisupermimic_g1.tasks.g1_super_mimic.manager_terms.SuperMimicActionCfg
+      _target_: unisupermimic_g1.manager_terms.SuperMimicActionCfg
       entity_name: robot
       command_name: motion
   commands:
     motion:
-      _target_: unisupermimic_g1.tasks.g1_super_mimic.manager_terms.SuperMimicCommandCfg
+      _target_: unisupermimic_g1.manager_terms.SuperMimicCommandCfg
       entity_name: robot
       mjcf_path: tasks/g1_super_mimic/src/unisupermimic_g1/assets/robots/g1/supermimic.xml
       eval_mode: false
@@ -161,7 +161,7 @@ env:
   events:
     startup_context:
       _target_: unilab.managers.EventTermCfg
-      func: unisupermimic_g1.tasks.g1_super_mimic.manager_terms.SuperMimicContextEvent
+      func: unisupermimic_g1.manager_terms.SuperMimicContextEvent
       mode: startup
       params:
         command_name: motion
@@ -174,7 +174,7 @@ env:
           geom_names: [floor]
     reset_context:
       _target_: unilab.managers.EventTermCfg
-      func: unisupermimic_g1.tasks.g1_super_mimic.manager_terms.SuperMimicContextEvent
+      func: unisupermimic_g1.manager_terms.SuperMimicContextEvent
       mode: reset
       params:
         command_name: motion
@@ -182,22 +182,22 @@ env:
         ground_asset_cfg: *context_ground
     joint_offsets:
       _target_: unilab.managers.EventTermCfg
-      func: unisupermimic_g1.tasks.g1_super_mimic.manager_terms.SuperMimicJointOffsetEvent
+      func: unisupermimic_g1.manager_terms.SuperMimicJointOffsetEvent
       mode: reset
       params: {command_name: motion}
   terminations:
     hard:
       _target_: unilab.managers.TerminationTermCfg
-      func: unisupermimic_g1.tasks.g1_super_mimic.manager_terms.supermimic_termination
+      func: unisupermimic_g1.manager_terms.supermimic_termination
       params: {command_name: motion}
     timeout:
       _target_: unilab.managers.TerminationTermCfg
-      func: unisupermimic_g1.tasks.g1_super_mimic.manager_terms.supermimic_timeout
+      func: unisupermimic_g1.manager_terms.supermimic_timeout
       time_out: true
       params: {command_name: motion}
     clip_end:
       _target_: unilab.managers.TerminationTermCfg
-      func: unisupermimic_g1.tasks.g1_super_mimic.manager_terms.supermimic_clip_end
+      func: unisupermimic_g1.manager_terms.supermimic_clip_end
       time_out: true
       params: {command_name: motion}
   policy_observation_group: policy
@@ -206,6 +206,6 @@ env:
 reward:
   tracking:
     _target_: unilab.managers.RewardTermCfg
-    func: unisupermimic_g1.tasks.g1_super_mimic.manager_terms.supermimic_reward
+    func: unisupermimic_g1.manager_terms.supermimic_reward
     weight: 1.0
     params: {command_name: motion}

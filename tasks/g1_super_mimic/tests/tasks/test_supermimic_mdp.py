@@ -10,8 +10,8 @@ import torch
 from unisupermimic.contracts import SuperMimicMdp
 from unisupermimic.contracts.codec import FloatingBaseCodec
 from unisupermimic.contracts.geometry import mat_to_quat
-from unisupermimic_g1.tasks.g1_super_mimic.kinematics import G1Kinematics
-from unisupermimic_g1.tasks.g1_super_mimic.mdp import (
+from unisupermimic_g1.kinematics import G1Kinematics
+from unisupermimic_g1.mdp import (
     GOAL_FRAME_DIM,
     INV_DIM,
     MAX_STEP_REWARD,
@@ -19,8 +19,8 @@ from unisupermimic_g1.tasks.g1_super_mimic.mdp import (
     WM_GOAL_FRAME_DIM,
     RewardCfg,
 )
-from unisupermimic_g1.tasks.g1_super_mimic.motion import CONTROL_DT, MotionLib
-from unisupermimic_g1.tasks.g1_super_mimic.robot import (
+from unisupermimic_g1.motion import CONTROL_DT, MotionLib
+from unisupermimic_g1.robot import (
     G1_JOINT_NAMES,
     TRACKED_BODIES,
     action_scale,
@@ -149,7 +149,7 @@ def test_motion_resampling_fk_and_bins(library) -> None:
 
 
 def test_compact_library_matches_full_motion(library, tmp_path) -> None:
-    from unisupermimic_g1.tasks.g1_super_mimic.motion import (
+    from unisupermimic_g1.motion import (
         compact_motion_clip_count,
     )
 

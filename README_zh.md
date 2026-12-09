@@ -99,8 +99,8 @@ src/unisupermimic/                 # 库（PyPI：unisupermimic）
 tests/                             # 库的测试（假任务、CUDA 图、检查点）
 tasks/g1_super_mimic/              # G1 应用（发行版：unisupermimic-g1）
 │   ├── src/unisupermimic_g1/
-│   │   ├── tasks/g1_super_mimic/  # Manager-Based 任务：command/action/DR terms、MDP 头、FK
-│   │   │                          # 环境、评估、渲染
+│   │   ├── env.py, mdp.py         # Manager-Based 环境、运动和 MDP terms
+│   │   ├── evaluate.py, render.py # 确定性评估与渲染
 │   │   ├── conf/supermimic/       # Hydra 配置
 │   │   ├── scripts/train_supermimic.py
 │   │   ├── data/boneseed.py       # BONES-SEED 下载/转换/过滤/打包命令行入口

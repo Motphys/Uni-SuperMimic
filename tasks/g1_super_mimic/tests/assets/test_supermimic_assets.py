@@ -8,7 +8,7 @@ from pathlib import PurePosixPath
 import pytest
 from tools import prepare_supermimic_assets as prepare
 
-from unisupermimic_g1.tasks.g1_super_mimic.robot import (
+from unisupermimic_g1.robot import (
     COLLISION_GEOM_NAMES,
     DAMPING_RATIO,
     G1_JOINT_NAMES,

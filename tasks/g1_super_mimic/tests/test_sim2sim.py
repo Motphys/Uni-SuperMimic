@@ -32,17 +32,11 @@ def _cfg() -> DictConfig:
             "env": {
                 "observations": {
                     "policy": {
-                        "terms": {
-                            "obs": {
-                                "func": "unisupermimic_g1.tasks.g1_super_mimic.manager_terms.supermimic_obs"
-                            }
-                        }
+                        "terms": {"obs": {"func": "unisupermimic_g1.manager_terms.supermimic_obs"}}
                     }
                 },
                 "actions": {
-                    "joint_pos": {
-                        "_target": "unisupermimic_g1.tasks.g1_super_mimic.manager_terms.SuperMimicActionCfg"
-                    }
+                    "joint_pos": {"_target": "unisupermimic_g1.manager_terms.SuperMimicActionCfg"}
                 },
                 "commands": {
                     "motion": {
@@ -90,8 +84,20 @@ def test_unilab_to_downstream_relocation_is_strictly_compatible(tmp_path: Path) 
     snapshot["env.commands.motion.mjcf_path"] = "src/unilab/assets/robots/g1/supermimic.xml"
     snapshot = json.loads(
         json.dumps(snapshot).replace(
-            "unisupermimic_g1.tasks.g1_super_mimic",
+            "unisupermimic_g1",
             "unilab.tasks.motion_tracking.g1.supermimic",
+        )
+    )
+    _write_snapshot(tmp_path, snapshot)
+
+    assert resolve_sim2sim_config(tmp_path, cfg, strict=True) is cfg
+
+
+def test_nested_application_snapshot_modules_remain_compatible(tmp_path: Path) -> None:
+    cfg = _cfg()
+    snapshot = json.loads(
+        json.dumps(extract_contract_snapshot(cfg)).replace(
+            "unisupermimic_g1", "unisupermimic_g1.tasks.g1_super_mimic"
         )
     )
     _write_snapshot(tmp_path, snapshot)
@@ -139,7 +145,7 @@ def _legacy_snapshot() -> dict:
     """
     snapshot = json.loads(
         json.dumps(extract_contract_snapshot(_cfg())).replace(
-            "unisupermimic_g1.tasks.g1_super_mimic",
+            "unisupermimic_g1",
             "unisupermimic.tasks.motion_tracking.g1.supermimic",
         )
     )

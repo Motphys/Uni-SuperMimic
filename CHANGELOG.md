@@ -10,6 +10,11 @@ UniSuperMimic 遵循[语义化版本](https://semver.org/)。每项用户可见�
 - Release builds and checks now include the `unisupermimic-g1` wheel and sdist alongside the core library, including its Hydra configuration, MJCF models, `mjwarp` extra and console entry points. Future tagged releases publish both packages to PyPI and attach both to the GitHub Release.
   发布构建与检查现在同时包含 `unisupermimic-g1` 和核心库的 wheel 与 sdist，覆盖 G1 的 Hydra 配置、MJCF 模型、`mjwarp` extra 和命令行入口。后续 tag 发布会将两个包一起发布到 PyPI，并附加到同一个 GitHub Release。
 
+### Changed / 变更
+
+- G1 task modules now live directly under `unisupermimic_g1` rather than the redundant `unisupermimic_g1.tasks.g1_super_mimic` package. Run snapshots using the previous module paths remain compatible.
+  G1 任务模块现在直接位于 `unisupermimic_g1` 下，不再使用冗余的 `unisupermimic_g1.tasks.g1_super_mimic` 包。使用原模块路径的运行快照保持兼容。
+
 ### Fixed / 修复
 
 - The default G1 scene and robot model paths resolve to the installed application package instead of requiring a repository checkout; custom model paths and external motion assets are unchanged.

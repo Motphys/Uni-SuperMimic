@@ -15,16 +15,16 @@ from hydra.utils import instantiate
 from unilab.envs.manager_based_rl_env import ManagerBasedRlEnvCfg
 from unilab.managers import EventTermCfg, ManagerRng, SceneEntityCfg
 
-import unisupermimic_g1.tasks.g1_super_mimic.env as supermimic_env_module
+import unisupermimic_g1.env as supermimic_env_module
 from unisupermimic.contracts import STATE_KEY, TRANSITION_KEY
 from unisupermimic.contracts.codec import FloatingBaseState, flatten_state, unflatten_state
 from unisupermimic.contracts.geometry import quat_to_mat
-from unisupermimic_g1.tasks.g1_super_mimic.env import (
+from unisupermimic_g1.env import (
     SUPPORTED_BACKENDS,
     SuperMimicManagerBasedRlEnv,
     make_supermimic_env,
 )
-from unisupermimic_g1.tasks.g1_super_mimic.manager_terms import (
+from unisupermimic_g1.manager_terms import (
     SuperMimicActionCfg,
     SuperMimicCommand,
     SuperMimicCommandCfg,
@@ -43,8 +43,8 @@ from unisupermimic_g1.tasks.g1_super_mimic.manager_terms import (
     update_clip_fail_stats,
     update_start_bin_returns,
 )
-from unisupermimic_g1.tasks.g1_super_mimic.mdp import MAX_STEP_REWARD
-from unisupermimic_g1.tasks.g1_super_mimic.robot import (
+from unisupermimic_g1.mdp import MAX_STEP_REWARD
+from unisupermimic_g1.robot import (
     COLLISION_GEOM_NAMES,
     default_joint_pos_list,
 )
@@ -532,18 +532,14 @@ def test_joint_action_target_uses_shared_offsets_and_per_joint_alpha() -> None:
 def test_hydra_materializes_supermimic_manager_configs() -> None:
     command_cfg = instantiate(
         {
-            "_target_": (
-                "unisupermimic_g1.tasks.g1_super_mimic.manager_terms.SuperMimicCommandCfg"
-            ),
+            "_target_": ("unisupermimic_g1.manager_terms.SuperMimicCommandCfg"),
             "motion_files": ["motion.csv"],
             "mjcf_path": "g1.xml",
             "w_amp": 1.2,
             "w_speed": 0.8,
         }
     )
-    action_cfg = instantiate(
-        {"_target_": ("unisupermimic_g1.tasks.g1_super_mimic.manager_terms.SuperMimicActionCfg")}
-    )
+    action_cfg = instantiate({"_target_": ("unisupermimic_g1.manager_terms.SuperMimicActionCfg")})
     assert isinstance(command_cfg, SuperMimicCommandCfg)
     assert command_cfg.motion_files == ["motion.csv"]
     assert command_cfg.mjcf_path == "g1.xml"

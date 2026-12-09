@@ -146,10 +146,11 @@ def restore_contract(target_cfg: DictConfig, snapshot: Mapping[str, Any]) -> Dic
     return target_cfg
 
 
-TASK_MODULE = "unisupermimic_g1.tasks.g1_super_mimic"
-# Where the same task's terms lived before: UniLab's own G1 motion-tracking package and
-# this repository's layout before the split into the library and the application.
+TASK_MODULE = "unisupermimic_g1"
+# Accept snapshots from the nested application package, UniLab's own G1 task,
+# and the repository layout before the split into the library and application.
 TASK_MODULE_ALIASES = (
+    "unisupermimic_g1.tasks.g1_super_mimic",
     "unilab.tasks.motion_tracking.g1.supermimic",
     "unisupermimic.tasks.motion_tracking.g1.supermimic",
 )

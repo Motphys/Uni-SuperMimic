@@ -25,8 +25,10 @@ G1_REQUIRED = {
     "unisupermimic_g1/conf/supermimic/task/g1_super_mimic/motrix.yaml",
     "unisupermimic_g1/conf/supermimic/task/g1_super_mimic/mujoco.yaml",
     "unisupermimic_g1/data/boneseed.py",
+    "unisupermimic_g1/env.py",
+    "unisupermimic_g1/evaluate.py",
+    "unisupermimic_g1/registry.py",
     "unisupermimic_g1/scripts/train_supermimic.py",
-    "unisupermimic_g1/tasks/g1_super_mimic/evaluate.py",
 }
 G1_ENTRY_POINTS = {
     "unisupermimic-boneseed",
@@ -61,6 +63,8 @@ def _check_g1(wheel: Path) -> None:
         names = set(archive.namelist())
         missing = sorted(G1_REQUIRED - names)
         assert not missing, f"application files missing from {wheel}: {missing}"
+        nested_tasks = sorted(name for name in names if name.startswith("unisupermimic_g1/tasks/"))
+        assert not nested_tasks, f"redundant task package in the G1 wheel: {nested_tasks}"
         external_assets = sorted(
             name
             for name in names

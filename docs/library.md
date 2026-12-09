@@ -176,7 +176,7 @@ be an integer scalar. Integer fields may arrive as `int32` or `int64`.
 Captured CUDA graphs inside the environment replay recorded device work only,
 so an environment that captures its reset segment publishes through persistent
 tensors (see the G1 environment's fixed-address carriers in
-`tasks/g1_super_mimic/src/unisupermimic_g1/tasks/g1_super_mimic/env.py`).
+`tasks/g1_super_mimic/src/unisupermimic_g1/env.py`).
 
 Exams (`SuperMimicConfig.exam_frac`) need the `ExamEnv` hook
 `enable_supermimic_exams(num_rows)`; margin mode (`exam_margin`) also needs
