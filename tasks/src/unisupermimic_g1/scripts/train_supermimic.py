@@ -34,7 +34,12 @@ from unisupermimic import (
     SuperMimicLogger,
     TrainingSink,
 )
-from unisupermimic.joint_attention import JointAttentionConfig
+from unisupermimic_g1.architectures import (
+    actor_factory_for_spec,
+    architecture_algo_fields,
+    get_architecture,
+    model_spec_from_config,
+)
 from unisupermimic_g1.asset_paths import resolve_mjcf_path, resolve_scene_path
 from unisupermimic_g1.motion import compact_motion_clip_count
 from unisupermimic_g1.sim2sim import extract_contract_snapshot
@@ -67,12 +72,10 @@ def build_learner_config(cfg: DictConfig) -> SuperMimicConfig:
     if not isinstance(raw, dict):
         raise TypeError("cfg.algo must resolve to a mapping")
     policy_type = raw.pop("policy_type", "mlp")
-    if policy_type not in ("mlp", "joint"):
-        raise ValueError(f"Unknown algo.policy_type: {policy_type!r}")
-    config_class = JointAttentionConfig if policy_type == "joint" else SuperMimicConfig
-    names = {field.name for field in fields(config_class)}
-    # A Joint Attention recipe can select MLP while retaining its inactive actor settings.
-    known = {field.name for field in fields(JointAttentionConfig)}
+    get_architecture(str(policy_type))
+    names = {field.name for field in fields(SuperMimicConfig)}
+    # Inactive fields of another registered architecture are allowed in a shared recipe.
+    known = names | set(architecture_algo_fields())
     unknown = sorted(str(key) for key in set(raw) - known - APP_ALGO_KEYS)
     if unknown:
         raise ValueError(
@@ -82,7 +85,7 @@ def build_learner_config(cfg: DictConfig) -> SuperMimicConfig:
     for name in HIDDEN_WIDTH_FIELDS:
         if values.get(name) is not None:
             values[name] = tuple(values[name])
-    return config_class(**values)
+    return SuperMimicConfig(**values)
 
 
 def build_run_config(cfg: DictConfig) -> RunConfig:
@@ -197,6 +200,10 @@ def main(
 ) -> None:
     """Train G1 with optional downstream policy construction and reporting."""
     ensure_registries()
+    resolved_model_spec = model_spec if model_spec is not None else model_spec_from_config(cfg)
+    OmegaConf.update(cfg, "model_spec", resolved_model_spec, merge=False, force_add=True)
+    if actor_factory is None:
+        actor_factory = actor_factory_for_spec(resolved_model_spec)
     learner_config = build_learner_config(cfg)
     run = build_run_config(cfg)
     if learner_config.gamma != float(cfg.env.commands.motion.gamma):
@@ -250,7 +257,7 @@ def main(
             log_dir,
             device=str(device),
             actor_factory=actor_factory,
-            model_spec=model_spec,
+            model_spec=resolved_model_spec,
             seed=int(cfg.algo.seed),
         )
         summary = learner.train(

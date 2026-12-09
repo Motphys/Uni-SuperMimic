@@ -15,14 +15,18 @@ from unilab.utils.sim2sim import (
     policy_load_dim_guard,
 )
 
-from unisupermimic.joint_attention import JointAttentionConfig
+from unisupermimic import SuperMimicConfig
+from unisupermimic_g1.architectures import architecture_algo_fields, model_spec_from_config
 
 # Fields of this task's contract that must match across backends on top of
 # UniLab's: the command term's settings that size the policy I/O and select the
 # codec, and every learner setting that changes a network shape (the ``algo.*``
 # keys of the task config).
 SUPERMIMIC_DENYLIST = [
-    *(f"algo.{name}" for name in JointAttentionConfig.shape_fields()),
+    *(f"algo.{name}" for name in SuperMimicConfig.shape_fields()),
+    "algo.policy_type",
+    *(f"algo.{name}" for name in architecture_algo_fields()),
+    "model_spec",
     "env.commands.motion.goal_frames",
     "env.commands.motion.history_length",
     "env.commands.motion.wm_structured",
@@ -54,7 +58,10 @@ RESTORE_FIELDS = (
     "env.commands.motion.goal_frames",
     "env.commands.motion.history_length",
     "env.commands.motion.wm_structured",
-    *(f"algo.{name}" for name in JointAttentionConfig.shape_fields()),
+    *(f"algo.{name}" for name in SuperMimicConfig.shape_fields()),
+    "algo.policy_type",
+    *(f"algo.{name}" for name in architecture_algo_fields()),
+    "model_spec",
 )
 
 
@@ -77,12 +84,14 @@ def _to_plain(value: Any) -> Any:
 
 
 def extract_contract_snapshot(full_cfg: DictConfig) -> dict[str, Any]:
+    """Describe the task and architecture contracts needed to reproduce an evaluation."""
     cfg: Any = full_cfg if OmegaConf.is_config(full_cfg) else OmegaConf.create(full_cfg)
     snapshot: dict[str, Any] = {}
     for path in SNAPSHOT_FIELDS:
         value = _select(cfg, path)
         if value is not None:
             snapshot[path] = _to_plain(value)
+    snapshot["model_spec"] = model_spec_from_config(cfg)
     return snapshot
 
 

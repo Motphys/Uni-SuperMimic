@@ -11,20 +11,21 @@ import tempfile
 import time
 from collections.abc import Callable
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, Literal, cast
 
 import torch
 from omegaconf import OmegaConf
+from torch import nn
 
-from unisupermimic import CHECKPOINT_FORMAT, JointTokenPolicy, Policy
+from unisupermimic import CHECKPOINT_FORMAT, SuperMimicConfig
 from unisupermimic.contracts import (
     STATE_KEY,
     TRANSITION_KEY,
-    SuperMimicActor,
     spec_mismatches,
     task_spec,
 )
 from unisupermimic.inference import ActorRunner
+from unisupermimic_g1.architectures import actor_factory_for_spec, model_spec_from_checkpoint
 from unisupermimic_g1.env import SUPPORTED_BACKENDS
 from unisupermimic_g1.mdp import MAX_STEP_REWARD, MDP
 
@@ -42,7 +43,7 @@ EVAL_CSV_FIELDS = (
     "failed",
 )
 DEFAULT_EVAL_NUM_ENVS = 16_384
-PolicyLoader = Callable[[Any, dict, str | torch.device | None], SuperMimicActor]
+PolicyLoader = Callable[[Any, dict, str | torch.device | None], nn.Module]
 
 
 def _resolve_policy_device(
@@ -55,17 +56,6 @@ def _resolve_policy_device(
     if sys.platform == "darwin" and env_device.type == "cpu" and torch.backends.mps.is_available():
         return torch.device("mps")
     return torch.device(env_device if device is None else device)
-
-
-def policy_layout(checkpoint: dict) -> tuple[int, tuple[int, ...], str]:
-    """Return ``(z_dim, hidden widths, amp)``: the layout of the deployed policy network."""
-    if checkpoint.get("format") == CHECKPOINT_FORMAT:
-        config = checkpoint["config"]
-        return int(config["z_dim"]), tuple(config["policy_hidden"]), str(config["amp"])
-    # Checkpoints of the earlier format-1 releases kept the learner settings under ``args``.
-    args = checkpoint["args"]
-    hidden = args.get("test_hidden_dims") or args["policy_hidden"]
-    return int(args["z_dim"]), tuple(hidden), str(args.get("amp", "none"))
 
 
 def deployed_policy_state(checkpoint: dict) -> dict[str, torch.Tensor]:
@@ -82,43 +72,18 @@ def load_policy(
     env: SuperMimicManagerBasedRlEnv,
     checkpoint: dict,
     device: str | torch.device | None = None,
-) -> Policy | JointTokenPolicy:
-    """Build the task's goal-conditioned policy and load the checkpoint's deployed weights."""
-    mdp = cast(MDP, env.supermimic_mdp)
+) -> nn.Module:
+    """Rebuild a registered policy from its model specification and load deployed weights."""
     device = torch.device(env.device if device is None else device)
-    z_dim, hidden, amp = policy_layout(checkpoint)
+    model_spec = model_spec_from_checkpoint(checkpoint)
     current = checkpoint.get("format") == CHECKPOINT_FORMAT
     args = checkpoint["config"] if current else checkpoint["args"]
-    policy: Policy | JointTokenPolicy
-    policy_type = args.get("policy_type", "mlp")
-    if policy_type == "joint":
-        widths = None if current else args.get("test_hidden_dims")
-        policy = JointTokenPolicy(
-            mdp.obs_dim,
-            mdp.goal_dim,
-            goal_frames=mdp.goal_frames,
-            hist=mdp.history_length,
-            num_joints=mdp.codec.action_dim,
-            dim=widths[0] if widths else int(args.get("joint_dim", 192)),
-            heads=int(args.get("joint_heads", 4)),
-            ff_dim=widths[-1] if widths else int(args.get("joint_ff_dim", 512)),
-            amp_dtype=torch.bfloat16 if amp == "bf16" else None,
-        ).to(device)
-    elif policy_type == "mlp":
-        policy = Policy(
-            mdp.obs_dim,
-            mdp.goal_dim,
-            mdp.codec.action_dim,
-            hist=mdp.history_length,
-            z_dim=z_dim,
-            hidden=hidden,
-            amp_dtype=torch.bfloat16 if amp == "bf16" else None,
-        ).to(device)
-    else:
-        raise ValueError(f"Unknown checkpoint policy_type: {policy_type!r}")
+    config = SuperMimicConfig(amp=cast("Literal['none', 'bf16']", str(args.get("amp", "none"))))
+    policy = actor_factory_for_spec(model_spec)(env.supermimic_mdp, config)
+    policy = cast(Any, policy).to(device)
     policy.load_state_dict(deployed_policy_state(checkpoint))
     policy.eval()
-    return policy
+    return cast(nn.Module, policy)
 
 
 def check_task_contract(env: SuperMimicManagerBasedRlEnv, checkpoint: dict) -> None:

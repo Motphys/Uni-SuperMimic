@@ -47,6 +47,8 @@ class SuperMimicConfig:
     critic_epochs: int = 5
     critic_minibatches: int = 4
     no_critic: bool = False
+    # Include the replay buffer in full checkpoints; RNG state is always included for resume.
+    checkpoint_replay: bool = False
     # Normalize the critic's regression targets by a running scale of its lambda
     # returns; the bootstrap value is scaled back accordingly.
     normalize_values: bool = True

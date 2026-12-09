@@ -17,7 +17,7 @@ from unilab.envs.manager_based_rl_env import ManagerBasedRlEnvCfg
 
 import unisupermimic_g1.scripts.train_supermimic as train_supermimic
 from unisupermimic import RunConfig, SuperMimicConfig
-from unisupermimic.joint_attention import JointAttentionConfig
+from unisupermimic_g1.architectures import model_spec_from_config
 from unisupermimic_g1.asset_paths import DEFAULT_MODEL, DEFAULT_SCENE
 from unisupermimic_g1.env import SUPPORTED_BACKENDS
 from unisupermimic_g1.scripts.train_supermimic import (
@@ -53,13 +53,14 @@ def test_joint_boneseed_training_recipe() -> None:
     cfg = _compose(recipe="joint_attention")
     algo = build_learner_config(cfg)
     run = build_run_config(cfg)
-    assert isinstance(algo, JointAttentionConfig)
-    assert (algo.policy_type, algo.joint_dim, algo.joint_heads, algo.joint_ff_dim) == (
-        "joint",
-        192,
-        4,
-        384,
-    )
+    assert type(algo) is SuperMimicConfig
+    assert model_spec_from_config(cfg) == {
+        "policy": {
+            "name": "joint",
+            "version": 1,
+            "config": {"dim": 192, "heads": 4, "ff_dim": 384},
+        }
+    }
     assert (algo.lr, algo.pi_ema, algo.pi_opt, algo.wm_opt) == (0.00105, 0.995, "muon", "muon")
     assert (run.iterations, run.checkpoint_every, algo.checkpoint_replay) == (4000, 2000, False)
     assert (cfg.algo.seed, cfg.env.seed, cfg.algo.num_envs) == (0, 0, 4096)
@@ -311,8 +312,6 @@ def test_training_forwards_actor_factory_model_spec_and_sink(
         "build_logger",
         lambda *args, **kwargs: pytest.fail("a supplied sink replaces build_logger"),
     )
-    monkeypatch.setattr(torch.backends.cuda.matmul, "allow_tf32", True)
-    monkeypatch.setattr(torch.backends.cudnn, "allow_tf32", True)
 
     train_supermimic.main(cfg, actor_factory=factory, model_spec=model_spec, sink=sink)
 
