@@ -14,6 +14,7 @@ import torch
 from omegaconf import OmegaConf
 
 import unisupermimic_g1.evaluate as supermimic_evaluate
+from unisupermimic import JointTokenPolicy
 from unisupermimic.contracts import STATE_KEY, TRANSITION_KEY, TensorSpec, task_spec
 from unisupermimic.contracts.codec import FloatingBaseCodec
 from unisupermimic.training.learner import ALGORITHM, CHECKPOINT_FORMAT
@@ -201,6 +202,26 @@ class FakePolicy:
         raise AssertionError("evaluation must not update the input normalizers")
 
 
+def _patch_default_policy(monkeypatch) -> None:
+    def factory_for_spec(spec):
+        config = spec["policy"]["config"]
+
+        def factory(mdp, learner_config):
+            return FakePolicy(
+                mdp.obs_dim,
+                mdp.goal_dim,
+                mdp.codec.action_dim,
+                hist=mdp.history_length,
+                z_dim=config["z_dim"],
+                hidden=tuple(config["hidden"]),
+                amp_dtype=learner_config.amp_dtype,
+            )
+
+        return factory
+
+    monkeypatch.setattr(supermimic_evaluate, "actor_factory_for_spec", factory_for_spec)
+
+
 @pytest.mark.parametrize(
     ("platform", "mps_available", "expected"),
     (("darwin", True, "mps"), ("darwin", False, "cpu"), ("linux", True, "cpu")),
@@ -218,7 +239,7 @@ def test_policy_device_auto_preserves_platform_compatibility(
 
 def test_evaluate_first_done_history_and_return_aggregation(monkeypatch) -> None:
     FakePolicy.instances = []
-    monkeypatch.setattr(supermimic_evaluate, "Policy", FakePolicy)
+    _patch_default_policy(monkeypatch)
     env = FakeEnv()
     deployed = {"marker": torch.tensor(7)}
     # The former ``args.test_hidden_dims=[8, 4]`` of a format-1 checkpoint is
@@ -303,9 +324,16 @@ def test_evaluate_rebuilds_a_custom_policy_from_model_spec() -> None:
         supermimic_evaluate.evaluate(env, mismatched, policy_loader=custom_loader)
 
 
+def test_default_evaluation_rejects_an_unknown_model_spec() -> None:
+    checkpoint = _checkpoint(z_dim=4, hidden=[8], amp="none", deployed={})
+    checkpoint["model_spec"] = {"policy": {"name": "not-an-mlp", "version": 1, "config": {}}}
+    with pytest.raises(ValueError, match="Unknown policy architecture"):
+        supermimic_evaluate.evaluate(FakeEnv(), checkpoint)
+
+
 def test_evaluate_recycles_environments_for_pending_clips(monkeypatch) -> None:
     FakePolicy.instances = []
-    monkeypatch.setattr(supermimic_evaluate, "Policy", FakePolicy)
+    _patch_default_policy(monkeypatch)
 
     motion = SimpleNamespace(
         names=["longest", "long", "short", "shortest"],
@@ -626,7 +654,7 @@ def test_viser_session_recycles_pending_clips_and_restarts_completed_library(
     monkeypatch,
 ) -> None:
     FakePolicy.instances = []
-    monkeypatch.setattr(supermimic_evaluate, "Policy", FakePolicy)
+    _patch_default_policy(monkeypatch)
 
     class PlaybackEnv(FakeEnv):
         def __init__(self):
@@ -769,9 +797,7 @@ def test_eval_parser_accepts_backend(backend: str) -> None:
 @pytest.mark.parametrize("current_format", [False, True])
 def test_load_policy_restores_joint_architecture(current_format) -> None:
     env = FakeEnv()
-    source = supermimic_evaluate.JointTokenPolicy(
-        3, 4, goal_frames=2, hist=3, num_joints=2, dim=8, heads=4, ff_dim=4
-    )
+    source = JointTokenPolicy(3, 4, goal_frames=2, hist=3, num_joints=2, dim=8, heads=4, ff_dim=4)
     checkpoint = {
         "pi": source.state_dict(),
         "args": {
@@ -798,7 +824,7 @@ def test_load_policy_restores_joint_architecture(current_format) -> None:
         }
     policy = supermimic_evaluate.load_policy(env, checkpoint)
 
-    assert isinstance(policy, supermimic_evaluate.JointTokenPolicy)
+    assert isinstance(policy, JointTokenPolicy)
     assert not policy.training
     torch.testing.assert_close(policy.action.weight, source.action.weight)
     obs_hist = torch.randn(2, 3, 3)

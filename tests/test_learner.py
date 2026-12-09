@@ -30,13 +30,13 @@ from tests.fakes import (
 from unisupermimic import (
     CHECKPOINT_FORMAT,
     FloatingBaseCodec,
+    JointTokenPolicy,
     MuonAdam,
     Policy,
     SuperMimicConfig,
     SuperMimicLearner,
     SuperMimicLogger,
 )
-from unisupermimic.joint_attention import JointAttentionConfig
 from unisupermimic.training.logger import TRAIN_LOG_NAME
 
 SEED = 0
@@ -508,13 +508,14 @@ def test_checkpoint_roundtrip_and_resume(tmp_path) -> None:
         "value_scale",
         "ema_updates",
         "optimizers",
+        "rng_state",
         "saved_at",
     }
     assert checkpoint["format"] == CHECKPOINT_FORMAT and checkpoint["algorithm"] == "supermimic"
     assert set(checkpoint["optimizers"]) == {"world_model", "policy", "critic"}
     small = torch.load(tmp_path / "ckpt_000001.pt", weights_only=True)
     assert "optimizers" not in small
-    assert set(small) == set(checkpoint) - {"optimizers"}
+    assert set(small) == set(checkpoint) - {"optimizers", "rng_state"}
     # The core writes checkpoints and nothing else: no log file, no run metadata.
     assert sorted(path.name for path in tmp_path.iterdir()) == ["ckpt_000001.pt", "last.pt"]
 
@@ -950,15 +951,33 @@ def test_close_releases_the_cuda_graphs_and_train_reports_the_last_period(tmp_pa
         learner.train()
 
 
-def test_joint_policy_training_and_resume(tmp_path) -> None:
-    cfg = JointAttentionConfig(
-        **asdict(make_config()),
-        checkpoint_replay=True,
-        joint_dim=8,
-        joint_heads=2,
-        joint_ff_dim=16,
+def _joint_spec():
+    return {
+        "policy": {"name": "joint", "version": 1, "config": {"dim": 8, "heads": 2, "ff_dim": 16}}
+    }
+
+
+def _joint_factory(mdp, config):
+    return JointTokenPolicy(
+        mdp.obs_dim,
+        mdp.goal_dim,
+        goal_frames=mdp.goal_frames,
+        hist=mdp.history_length,
+        num_joints=mdp.codec.action_dim,
+        dim=8,
+        heads=2,
+        ff_dim=16,
+        amp_dtype=config.amp_dtype,
+        no_sync=config.no_sync,
     )
-    learner = SuperMimicLearner(FakeEnv(), cfg, tmp_path)
+
+
+def test_joint_policy_training_and_resume(tmp_path) -> None:
+    cfg = make_config(checkpoint_replay=True)
+    spec = _joint_spec()
+    learner = SuperMimicLearner(
+        FakeEnv(), cfg, tmp_path, actor_factory=_joint_factory, model_spec=spec
+    )
 
     assert isinstance(learner.opt_pi, MuonAdam)
     assert len(learner.opt_pi.muon_parameters) == 15
@@ -968,7 +987,9 @@ def test_joint_policy_training_and_resume(tmp_path) -> None:
     assert all(metric.ndim == 0 and torch.isfinite(metric) for metric in metrics)
     learner.save()
 
-    resumed = SuperMimicLearner(FakeEnv(), cfg, tmp_path / "resumed")
+    resumed = SuperMimicLearner(
+        FakeEnv(), cfg, tmp_path / "resumed", actor_factory=_joint_factory, model_spec=spec
+    )
     resumed.load(tmp_path / "last.pt")
     assert (resumed.buffer.size, resumed.buffer.ptr) == (learner.buffer.size, learner.buffer.ptr)
     for key, data in learner.buffer.data.items():
@@ -980,17 +1001,35 @@ def test_joint_policy_training_and_resume(tmp_path) -> None:
     for name, value in learner.actor_module.state_dict().items():
         torch.testing.assert_close(resumed.actor_module.state_dict()[name], value)
 
-    incompatible = SuperMimicLearner(FakeEnv(), make_config(), tmp_path / "incompatible")
-    with pytest.raises(ValueError, match="different algo.policy_type"):
+    incompatible_spec = {"policy": {"name": "joint", "version": 1, "config": {"dim": 16}}}
+    incompatible = SuperMimicLearner(
+        FakeEnv(),
+        make_config(),
+        tmp_path / "incompatible",
+        actor_factory=_joint_factory,
+        model_spec=incompatible_spec,
+    )
+    with pytest.raises(ValueError, match="different model_spec"):
         incompatible.load(tmp_path / "last.pt")
+    default_actor = SuperMimicLearner(FakeEnv(), make_config(), tmp_path / "default")
+    with pytest.raises(ValueError, match="requires actor or actor_factory"):
+        default_actor.load(tmp_path / "last.pt")
 
 
 def test_checkpoint_can_omit_replay_and_reject_a_different_recipe(tmp_path) -> None:
-    cfg = JointAttentionConfig(**asdict(make_config()), joint_dim=8, joint_heads=2, joint_ff_dim=16)
-    learner = SuperMimicLearner(FakeEnv(), cfg, tmp_path)
+    cfg = make_config()
+    learner = SuperMimicLearner(
+        FakeEnv(), cfg, tmp_path, actor_factory=_joint_factory, model_spec=_joint_spec()
+    )
     state = learner.state_dict()
     assert "replay" not in state
     assert "rng_state" in state
-    changed = SuperMimicLearner(FakeEnv(), replace(cfg, pi_batch=2 * cfg.pi_batch), tmp_path)
+    changed = SuperMimicLearner(
+        FakeEnv(),
+        replace(cfg, pi_batch=2 * cfg.pi_batch),
+        tmp_path,
+        actor_factory=_joint_factory,
+        model_spec=_joint_spec(),
+    )
     with pytest.raises(ValueError, match="different algo.pi_batch"):
         changed.load_state_dict(state)

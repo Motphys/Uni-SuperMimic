@@ -247,6 +247,14 @@ custom exploration declaring `uses_aux = True` is called as
 activation memory at the cost of another forward; it works inside policy
 graphs and does not change the gradient operations.
 
+The G1 application resolves built-in and downstream policies through the same named-architecture
+registry (`unisupermimic_g1.architectures`). A `PolicyArchitecture` declares its version, shape
+fields, actor builder and optional legacy checkpoint decoder. `register_architecture` adds a
+candidate without changing the learner or evaluator. `model_spec_from_config` resolves the training
+specification, `actor_factory_for_spec` constructs it for training, and the default G1 evaluator
+uses the same registry for deployment. Unknown names and versions fail closed. Candidate-specific
+code stays downstream; the registry contains no architecture-specific branches in the learner.
+
 ## Runtime and tensor operators
 
 `unisupermimic.runtime` is independent of the reference algorithm. It exports
@@ -376,6 +384,7 @@ and `load(path)` are the checkpoint API (`CHECKPOINT_FORMAT = 2`):
 ```text
 format, algorithm            2, "supermimic"
 config                       the SuperMimicConfig of the run
+model_spec                   optional named architecture and resolved JSON configuration
 task                         task_spec(mdp): codec/MDP dimensions and every enabled task hook
 iteration, wall_time, sim_steps
 models                       world_model, policy (the EMA when pi_ema > 0), policy_live, critic,
@@ -384,11 +393,14 @@ exploration                  exploration buffers (only when an exploration objec
 pi_avg_n_averaged            torch's EMA counter (full checkpoints with an EMA policy)
 value_scale, ema_updates     the critic's running target scale; the EMA call count
 optimizers                   world_model, policy, critic (full checkpoints only)
+rng_state                    host/device generators (full checkpoints only)
+replay                       optional replay buffer (`checkpoint_replay=True`)
 saved_at
 ```
 
 `load_state_dict` requires a checkpoint of this format trained on the same
-task contract and, for resuming, with optimizers; it rejects anything else
+task contract and, for resuming, with optimizers; a supplied `model_spec` must match exactly, and
+a checkpoint carrying one requires an injected actor or actor factory. It rejects anything else
 with a message that says what differs (`spec_mismatches(saved, task_spec(mdp))`
 lists the leaves). A resumed run continues from the checkpoint's value scale
 and EMA count. An evaluator that only deploys the policy has no learner to

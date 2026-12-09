@@ -68,6 +68,8 @@ def test_snapshot_contains_supermimic_policy_and_motion_fields() -> None:
     assert snapshot["env.commands.motion.history_length"] == 10
     assert snapshot["env.commands.motion.wm_structured"] is False
     assert snapshot["algo.policy_hidden"] == [2048, 1024, 512, 256]
+    assert snapshot["model_spec"]["policy"]["name"] == "mlp"
+    assert snapshot["model_spec"]["policy"]["config"]["hidden"] == [2048, 1024, 512, 256]
     assert snapshot["env.commands.motion.context_dim"] == 33
     assert len(snapshot["env.commands.motion.motion_files"]) == 1
     assert not any(

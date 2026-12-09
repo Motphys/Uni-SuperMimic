@@ -55,8 +55,7 @@ from unisupermimic.contracts.codec import (
     state_stack,
 )
 from unisupermimic.inference import ObservationHistory
-from unisupermimic.joint_attention import JointAttentionConfig
-from unisupermimic.models.networks import Critic, JointTokenPolicy, Policy, WorldModel, run_mlp
+from unisupermimic.models.networks import Critic, Policy, WorldModel, run_mlp
 from unisupermimic.models.optim import MuonAdam
 from unisupermimic.runtime import Exploration, set_lr
 from unisupermimic.training.graphs import (
@@ -286,7 +285,7 @@ class SuperMimicLearner:
             if model_spec is None
             else cast(dict[str, Any], json.loads(json.dumps(model_spec, allow_nan=False)))
         )
-        self._custom_actor = actor is not None or actor_factory is not None
+        self._has_injected_actor = actor is not None or actor_factory is not None
         exam_rows = 0
         if config.exam_frac > 0.0:
             if not isinstance(env, ExamEnv):
@@ -466,22 +465,8 @@ class SuperMimicLearner:
                 raise TypeError(
                     f"{type(actor).__name__} does not provide the SuperMimic actor contract"
                 )
-        if actor is None and isinstance(config, JointAttentionConfig):
-            goal_frames = getattr(self.mdp, "goal_frames", None)
-            if goal_frames is None:
-                raise ValueError("JointTokenPolicy needs a task MDP with goal_frames")
-            actor = JointTokenPolicy(
-                self.mdp.obs_dim,
-                self.mdp.goal_dim,
-                goal_frames=goal_frames,
-                hist=self.mdp.history_length,
-                num_joints=self.codec.action_dim,
-                dim=config.joint_dim,
-                heads=config.joint_heads,
-                ff_dim=config.joint_ff_dim,
-                amp_dtype=config.amp_dtype,
-                no_sync=config.no_sync,
-            )
+        if actor is None and actor_factory is None and model_spec is not None:
+            raise ValueError("model_spec requires actor or actor_factory")
         if actor is None:
             actor = Policy(
                 self.mdp.obs_dim,
@@ -1846,9 +1831,8 @@ class SuperMimicLearner:
             state["exploration"] = self.exploration.state_dict()
         if optimizers and self.pi_avg is not None:
             state["pi_avg_n_averaged"] = self.pi_avg.n_averaged
-        if optimizers and (self._custom_actor or isinstance(self.config, JointAttentionConfig)):
+        if optimizers:
             state["rng_state"] = _capture_rng_state()
-        if optimizers and isinstance(self.config, JointAttentionConfig):
             if self.config.checkpoint_replay:
                 state["replay"] = {
                     "steps": self.buffer.steps,
@@ -1872,7 +1856,12 @@ class SuperMimicLearner:
                 f"not a SuperMimic checkpoint of format {CHECKPOINT_FORMAT} "
                 f"(format={state.get('format')!r}, algorithm={state.get('algorithm')!r})"
             )
-        self.model_spec = cast(dict[str, Any] | None, state.get("model_spec"))
+        saved_model_spec = cast(dict[str, Any] | None, state.get("model_spec"))
+        if saved_model_spec is not None and not self._has_injected_actor:
+            raise ValueError("A checkpoint with model_spec requires actor or actor_factory")
+        if self.model_spec is not None and saved_model_spec != self.model_spec:
+            raise ValueError("Cannot resume with a different model_spec")
+        self.model_spec = saved_model_spec
         mismatches = spec_mismatches(
             dict(state["task"]),
             task_spec(self.mdp, actor=self.actor, exploration=self.exploration),
@@ -1886,13 +1875,11 @@ class SuperMimicLearner:
         config = state["config"]
         if config.get("critic_act", "elu") != self.config.critic_act:
             raise ValueError("Cannot resume with a different algo.critic_act")
-        policy_type = "joint" if isinstance(self.config, JointAttentionConfig) else "mlp"
-        if config.get("policy_type", "mlp") != policy_type:
-            raise ValueError("Cannot resume with a different algo.policy_type")
         if "rng_state" in state:
             for name, expected in asdict(self.config).items():
                 if name in {
                     "checkpoint_replay",
+                    "wm_window",
                     "compile",
                     "imag_checkpoint",
                     "critic_update",
@@ -1977,8 +1964,7 @@ class SuperMimicLearner:
 
     def load(self, path: str | Path) -> None:
         """Restore a full training state from a checkpoint written by :meth:`save`."""
-        device = "cpu" if isinstance(self.config, JointAttentionConfig) else self.device
-        self.load_state_dict(torch.load(path, map_location=device, weights_only=True))
+        self.load_state_dict(torch.load(path, map_location="cpu", weights_only=True))
 
     @staticmethod
     def _mean(values: Sequence[torch.Tensor | float]) -> float:

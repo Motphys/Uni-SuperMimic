@@ -35,6 +35,7 @@ DEFAULTS = {
     "critic_epochs": 5,
     "critic_minibatches": 4,
     "no_critic": False,
+    "checkpoint_replay": False,
     "normalize_values": True,
     "fail_penalty": 0.0,
     "warmup_steps": 0,

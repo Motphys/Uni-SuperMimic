@@ -19,6 +19,8 @@ UniSuperMimic 遵循[语义化版本](https://semver.org/)。每项用户可见�
 
 - The default G1 scene and robot model paths resolve to the installed application package instead of requiring a repository checkout; custom model paths and external motion assets are unchanged.
   G1 默认场景和机器人模型路径现在解析到已安装的应用包，不再要求仓库 checkout；自定义模型路径和外部运动资产保持不变。
+- Replace Joint-specific configuration branches with named policy architectures. MLP and Joint use the same `model_spec`, factory, checkpoint, sim2sim and evaluation path as downstream candidates. Full checkpoints save RNG for every architecture, replay is controlled by `SuperMimicConfig.checkpoint_replay`, and resume rejects missing or conflicting model specifications instead of loading into a default MLP.
+  以命名 policy 架构替代 Joint 专属配置分支。MLP、Joint 与下游候选统一使用 `model_spec`、factory、checkpoint、sim2sim 与评估路径。所有完整检查点保存 RNG，回放由 `SuperMimicConfig.checkpoint_replay` 控制；模型配置缺失或冲突时拒绝恢复，不再静默加载到默认 MLP。
 
 ## 0.1.4 (2026-12-08)
 
