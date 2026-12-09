@@ -2,6 +2,7 @@
 
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -14,6 +15,7 @@ from unilab.base.config_adapter import EnvConfigAdapter
 from unilab.base.config_materialization import apply_cfg_overrides
 from unilab.envs.manager_based_rl_env import ManagerBasedRlEnvCfg
 
+import unisupermimic_g1.scripts.train_supermimic as train_supermimic
 from unisupermimic import RunConfig, SuperMimicConfig
 from unisupermimic.joint_attention import JointAttentionConfig
 from unisupermimic_g1.asset_paths import DEFAULT_MODEL, DEFAULT_SCENE
@@ -256,6 +258,68 @@ def test_training_rejects_mismatched_mdp_discount() -> None:
     OmegaConf.update(cfg, "algo.gamma", 0.98)
     with pytest.raises(ValueError, match="algo.gamma == env.commands.motion.gamma"):
         main(cfg)
+
+
+def test_training_forwards_actor_factory_model_spec_and_sink(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cfg = _compose()
+    cfg.algo.resume = False
+
+    def factory(mdp, config):
+        return None
+
+    model_spec = {"policy": {"name": "custom", "version": 1, "config": {}}}
+    sink = object()
+    calls = {}
+
+    class FakeEnv:
+        num_envs = 2
+
+        def __init__(self):
+            self.backend = SimpleNamespace(close=lambda: None)
+
+        def close(self):
+            pass
+
+    class FakeLearner:
+        def __init__(self, env, config, checkpoint_dir, **kwargs):
+            calls["learner"] = kwargs
+
+        def train(self, **kwargs):
+            calls["train"] = kwargs
+            return {"completed": True}
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(train_supermimic, "ensure_registries", lambda: None)
+    monkeypatch.setattr(train_supermimic, "build_env_override", lambda *args, **kwargs: {})
+    monkeypatch.setattr(
+        train_supermimic,
+        "apply_configured_training_seed",
+        lambda *args, **kwargs: SimpleNamespace(to_dict=lambda: {}),
+    )
+    monkeypatch.setattr(train_supermimic, "get_default_device", lambda: "cpu")
+    monkeypatch.setattr(train_supermimic, "configure_backend_process_device", lambda *args: None)
+    monkeypatch.setattr(train_supermimic, "resolve_run_log_dir", lambda cfg: tmp_path)
+    monkeypatch.setattr(train_supermimic, "write_run_config_snapshot", lambda *args, **kwargs: None)
+    monkeypatch.setattr(train_supermimic, "create_env", lambda *args, **kwargs: FakeEnv())
+    monkeypatch.setattr(train_supermimic, "SuperMimicLearner", FakeLearner)
+    monkeypatch.setattr(
+        train_supermimic,
+        "build_logger",
+        lambda *args, **kwargs: pytest.fail("a supplied sink replaces build_logger"),
+    )
+    monkeypatch.setattr(torch.backends.cuda.matmul, "allow_tf32", True)
+    monkeypatch.setattr(torch.backends.cudnn, "allow_tf32", True)
+
+    train_supermimic.main(cfg, actor_factory=factory, model_spec=model_spec, sink=sink)
+
+    assert calls["learner"]["actor_factory"] is factory
+    assert calls["learner"]["model_spec"] is model_spec
+    assert calls["train"]["sink"] is sink
+    assert calls["train"]["resume"] is None
 
 
 def test_checkpoint_resolver_supports_resume_and_numbered_evaluation(

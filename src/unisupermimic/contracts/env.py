@@ -25,7 +25,8 @@ class SuperMimicActor(Protocol):
     optimizer through a ``muon_modules`` attribute (a sequence of submodules
     whose interior ``nn.Linear`` weights are taken; without one, the module
     itself is searched, and Muon needs at least three ``nn.Linear`` layers to
-    find). Its forward runs inside captured CUDA graphs during collection and
+    find), or select exact weights with a ``muon_parameters()`` method. Its
+    forward runs inside captured CUDA graphs during collection and
     imagination: it must keep fixed shapes and must not synchronize with the
     host. An actor with input normalizers may also define
     ``update_normalizers(obs, goal)``; the learner calls it once per collected

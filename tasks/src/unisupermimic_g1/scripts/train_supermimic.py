@@ -26,7 +26,14 @@ from unilab.training.tensor_runtime import (
 from unilab.utils.checkpoint import get_latest_run, normalize_checkpoint_value
 from unilab.utils.device import get_default_device
 
-from unisupermimic import RunConfig, SuperMimicConfig, SuperMimicLearner, SuperMimicLogger
+from unisupermimic import (
+    ActorFactory,
+    RunConfig,
+    SuperMimicConfig,
+    SuperMimicLearner,
+    SuperMimicLogger,
+    TrainingSink,
+)
 from unisupermimic.joint_attention import JointAttentionConfig
 from unisupermimic_g1.asset_paths import resolve_mjcf_path, resolve_scene_path
 from unisupermimic_g1.motion import compact_motion_clip_count
@@ -181,7 +188,14 @@ def _close_env(env: Any) -> None:
     env.backend.close()
 
 
-def main(cfg: DictConfig) -> None:
+def main(
+    cfg: DictConfig,
+    *,
+    actor_factory: ActorFactory | None = None,
+    model_spec: dict[str, Any] | None = None,
+    sink: TrainingSink | None = None,
+) -> None:
+    """Train G1 with optional downstream policy construction and reporting."""
     ensure_registries()
     learner_config = build_learner_config(cfg)
     run = build_run_config(cfg)
@@ -235,13 +249,19 @@ def main(cfg: DictConfig) -> None:
             learner_config,
             log_dir,
             device=str(device),
+            actor_factory=actor_factory,
+            model_spec=model_spec,
             seed=int(cfg.algo.seed),
         )
         summary = learner.train(
             resume=checkpoint,
             run=run,
-            sink=build_logger(
-                cfg, env_name=type(env).__name__, num_envs=env.num_envs, log_dir=log_dir
+            sink=(
+                sink
+                if sink is not None
+                else build_logger(
+                    cfg, env_name=type(env).__name__, num_envs=env.num_envs, log_dir=log_dir
+                )
             ),
         )
         print(json.dumps(summary, indent=2))

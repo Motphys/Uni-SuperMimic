@@ -8,6 +8,7 @@ publishes transitions, and optionally the actor.
 
 from __future__ import annotations
 
+import json
 import math
 import random
 import time
@@ -120,6 +121,7 @@ def _restore_rng_state(state: dict[str, Any]) -> None:
 
 CHECKPOINT_FORMAT = 2
 ALGORITHM = "supermimic"
+ActorFactory = Callable[[SuperMimicMdp, SuperMimicConfig], SuperMimicActor]
 
 METRIC_NAMES = (
     "wm_loss",
@@ -254,10 +256,13 @@ class SuperMimicLearner:
     ``checkpoint_dir`` is where :meth:`save` writes checkpoints. ``device``
     moves the learner off the environment device (the learner then works on a
     copy of the MDP and bridges tensors at the environment boundary). ``actor``
-    replaces the default :class:`~unisupermimic.models.networks.Policy`. ``seed``
-    seeds the global torch generators right before the networks are built; the
-    learner draws all its random numbers from them, so seed the environment
-    before and pass the same ``seed`` here for a reproducible run.
+    replaces the default :class:`~unisupermimic.models.networks.Policy`;
+    ``actor_factory`` instead builds it from the learner's MDP and config after
+    seeding. ``model_spec`` is JSON-serializable model metadata, kept separately
+    from the task contract in checkpoints. ``seed`` seeds the global torch
+    generators right before the networks are built; the learner draws all its
+    random numbers from them, so seed the environment before and pass the same
+    ``seed`` here for a reproducible run.
     """
 
     def __init__(
@@ -268,10 +273,20 @@ class SuperMimicLearner:
         *,
         device: str | torch.device | None = None,
         actor: SuperMimicActor | None = None,
+        actor_factory: ActorFactory | None = None,
+        model_spec: dict[str, Any] | None = None,
         exploration: Exploration | None = None,
         seed: int | None = None,
     ):
         """Validate the settings, seed, build the networks, optimizers, replay and graphs."""
+        if actor is not None and actor_factory is not None:
+            raise ValueError("pass either actor or actor_factory, not both")
+        self.model_spec = (
+            None
+            if model_spec is None
+            else cast(dict[str, Any], json.loads(json.dumps(model_spec, allow_nan=False)))
+        )
+        self._custom_actor = actor is not None or actor_factory is not None
         exam_rows = 0
         if config.exam_frac > 0.0:
             if not isinstance(env, ExamEnv):
@@ -445,6 +460,12 @@ class SuperMimicLearner:
         self._wm_train = nn.ModuleDict(
             {"world_model": self.wm, **dict(self._learned_modules.items())}
         )
+        if actor is None and actor_factory is not None:
+            actor = actor_factory(self.mdp, config)
+            if not isinstance(actor, SuperMimicActor):
+                raise TypeError(
+                    f"{type(actor).__name__} does not provide the SuperMimic actor contract"
+                )
         if actor is None and isinstance(config, JointAttentionConfig):
             goal_frames = getattr(self.mdp, "goal_frames", None)
             if goal_frames is None:
@@ -527,19 +548,20 @@ class SuperMimicLearner:
                 self._wm_train.parameters(), lr=config.lr, fused=fused_adam
             )
         if config.pi_opt == "muon":
+            declare_muon_parameters = getattr(actor, "muon_parameters", None)
             self.opt_pi = MuonAdam(
                 self.actor_module,
                 # An actor declares its Muon scope through ``muon_modules``; the default
-                # is the whole module.
+                # is the whole module. ``muon_parameters`` selects exact weights instead.
                 cast(
                     Sequence[nn.Module],
                     getattr(actor, "muon_modules", (self.actor_module,)),
                 ),
                 lr=config.lr,
                 betas=(0.9, 0.95),
-                muon_parameters=actor.muon_parameters()
-                if isinstance(actor, JointTokenPolicy)
-                else None,
+                muon_parameters=(
+                    declare_muon_parameters() if declare_muon_parameters is not None else None
+                ),
                 fused=fused_adam,
                 capturable=self._pi_step_graph_enabled,
             )
@@ -1818,12 +1840,15 @@ class SuperMimicLearner:
             "ema_updates": self._ema_updates,
             "saved_at": time.strftime("%Y-%m-%d %H:%M:%S"),
         }
+        if self.model_spec is not None:
+            state["model_spec"] = self.model_spec
         if isinstance(self.exploration, nn.Module):
             state["exploration"] = self.exploration.state_dict()
         if optimizers and self.pi_avg is not None:
             state["pi_avg_n_averaged"] = self.pi_avg.n_averaged
-        if optimizers and isinstance(self.config, JointAttentionConfig):
+        if optimizers and (self._custom_actor or isinstance(self.config, JointAttentionConfig)):
             state["rng_state"] = _capture_rng_state()
+        if optimizers and isinstance(self.config, JointAttentionConfig):
             if self.config.checkpoint_replay:
                 state["replay"] = {
                     "steps": self.buffer.steps,
@@ -1847,6 +1872,7 @@ class SuperMimicLearner:
                 f"not a SuperMimic checkpoint of format {CHECKPOINT_FORMAT} "
                 f"(format={state.get('format')!r}, algorithm={state.get('algorithm')!r})"
             )
+        self.model_spec = cast(dict[str, Any] | None, state.get("model_spec"))
         mismatches = spec_mismatches(
             dict(state["task"]),
             task_spec(self.mdp, actor=self.actor, exploration=self.exploration),
