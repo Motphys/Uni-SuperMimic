@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gc
 import warnings
 from dataclasses import replace
 from types import SimpleNamespace
@@ -24,11 +25,37 @@ from tests.fakes import (
 from unisupermimic import CapturedUpdate, SuperMimicLearner, cumprod_without_host_sync
 
 SEED = 0
+_CAPTURE_BEGIN = torch.cuda.CUDAGraph.capture_begin
 
 
 def _eager(**overrides):
     """``make_config()`` with every launch-overhead switch forced onto its original path."""
     return eager_config(**overrides)
+
+
+@pytest.mark.parametrize("previous", [False, True])
+def test_stale_capture_stream_override_restores_global_setting(monkeypatch, previous) -> None:
+    enabled = previous
+
+    def set_override(value: bool) -> None:
+        nonlocal enabled
+        enabled = value
+
+    monkeypatch.setattr(
+        torch.autograd.graph, "set_override_stale_capture_stream", set_override, raising=False
+    )
+    monkeypatch.setattr(torch._C, "_override_stale_capture_stream", lambda: enabled, raising=False)
+    with pytest.raises(RuntimeError, match="stop"):
+        with graphs._override_stale_capture_stream():
+            assert enabled is True
+            raise RuntimeError("stop")
+    assert enabled is previous
+
+
+def test_stale_capture_stream_override_is_optional(monkeypatch) -> None:
+    monkeypatch.delattr(torch.autograd.graph, "set_override_stale_capture_stream", raising=False)
+    with graphs._override_stale_capture_stream():
+        pass
 
 
 def test_launch_overhead_switches_require_cuda_graphs(tmp_path) -> None:
@@ -77,6 +104,65 @@ def test_captured_update_draws_fresh_noise_and_keeps_the_eager_rng_sequence() ->
         captured.step(lambda inputs: inputs["x"], inputs)
     with pytest.raises(ValueError, match="warmup must be positive"):
         CapturedUpdate(warmup=0)
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="requires CUDA")
+@pytest.mark.parametrize("retention", ["cycle", "cache"])
+def test_captured_update_handles_a_warmup_graph_that_outlives_outputs(
+    monkeypatch, retention
+) -> None:
+    if retention == "cache" and not hasattr(
+        torch.autograd.graph, "set_override_stale_capture_stream"
+    ):
+        pytest.skip("requires PyTorch's stale capture-stream override")
+    monkeypatch.setattr(torch.cuda.CUDAGraph, "capture_begin", _CAPTURE_BEGIN)
+
+    class Holder:
+        pass
+
+    torch.manual_seed(0)
+    module = torch.nn.Linear(256, 64).cuda()
+    cached_losses = []
+
+    def body(inputs: dict) -> torch.Tensor:
+        loss = module(inputs["x"]).square().mean()
+        loss.backward()
+        with torch.no_grad():
+            for parameter in module.parameters():
+                parameter.add_(parameter.grad, alpha=-1e-3)
+        module.zero_grad(set_to_none=True)
+        if retention == "cycle":
+            holder = Holder()
+            holder.self, holder.loss = holder, loss
+        else:
+            cached_losses.append(loss)
+        return loss.detach()
+
+    captured = CapturedUpdate(
+        warmup=3, snapshot=lambda: graphs.snapshot_tensors(list(module.parameters()))
+    )
+    inputs = {"x": torch.randn(4096, 256, device="cuda")}
+    collector_was_enabled = gc.isenabled()
+    gc.disable()
+    try:
+        for _ in range(captured.warmup + 1):
+            captured.step(body, inputs)
+        assert captured.replaying
+
+        reference = module.state_dict()
+        reference = {name: value.detach().clone() for name, value in reference.items()}
+        for _ in range(3):
+            captured.step(body, inputs)
+        replayed = module.state_dict()
+        replayed = {name: value.detach().clone() for name, value in replayed.items()}
+        module.load_state_dict(reference)
+        for _ in range(3):
+            body(inputs)
+        for name, value in module.state_dict().items():
+            torch.testing.assert_close(replayed[name], value, rtol=0, atol=0)
+    finally:
+        if collector_was_enabled:
+            gc.enable()
 
 
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="requires CUDA")
