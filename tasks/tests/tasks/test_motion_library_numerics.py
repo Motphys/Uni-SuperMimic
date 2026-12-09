@@ -8,9 +8,9 @@ import torch
 from unisupermimic_g1.kinematics import G1Kinematics
 from unisupermimic_g1.motion import MotionLib
 
-ROOT = Path(__file__).resolve().parents[4]
-MOTIONS = ROOT / "tasks/g1_super_mimic/src/unisupermimic_g1/assets/motions/g1/lafan1_supermimic"
-MJCF = ROOT / "tasks/g1_super_mimic/src/unisupermimic_g1/assets/robots/g1/supermimic.xml"
+ROOT = Path(__file__).resolve().parents[3]
+MOTIONS = ROOT / "tasks/src/unisupermimic_g1/assets/motions/g1/lafan1_supermimic"
+MJCF = ROOT / "tasks/src/unisupermimic_g1/assets/robots/g1/supermimic.xml"
 pytestmark = pytest.mark.slow
 
 

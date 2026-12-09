@@ -16,7 +16,7 @@
 UniSuperMimic brings [SuperMimic](https://supermimic.github.io) to **UniLab** in two parts:
 
 - **`unisupermimic`**, a pip-installable library holding the learner: one differentiable world model, imagination, a critic and a policy, with the whole training loop — CUDA-graph replay of every update, device-side statistics, asynchronous metric reads, checkpoints. Any task that provides the contract trains on it; the task decides the state layout, the differentiable reward and the goal. The library imports nothing from UniLab: an environment of another framework (mjlab, or your own simulator) plugs in through a small adapter.
-- **The G1 reference application** (`tasks/g1_super_mimic`, distribution `unisupermimic-g1`): Unitree G1 whole-body tracking with **mjwarp, MuJoCo, and Motrix** backends, pipelines for the 40-clip LAFAN1 set and the 129,487-clip BONES-SEED compact library, and entry points for training and deterministic full-library evaluation. It is the library's first customer and its acceptance test.
+- **The G1 reference application** (`tasks`, distribution `unisupermimic-g1`): Unitree G1 whole-body tracking with **mjwarp, MuJoCo, and Motrix** backends, pipelines for the 40-clip LAFAN1 set and the 129,487-clip BONES-SEED compact library, and entry points for training and deterministic full-library evaluation. It is the library's first customer and its acceptance test.
 
 ### Highlights
 
@@ -73,7 +73,7 @@ learner.train(run=RunConfig(iterations=8000), sink=SuperMimicLogger(env_name="G1
 policy = learner.pi_avg.module  # the deployed (EMA) policy; the codec and MDP replay it
 ```
 
-The contract, the configuration and the checkpoint format are documented in [docs/library.md](https://github.com/Motphys/Uni-SuperMimic/blob/main/docs/library.md); the G1 application under `tasks/g1_super_mimic` is a complete, commented example.
+The contract, the configuration and the checkpoint format are documented in [docs/library.md](https://github.com/Motphys/Uni-SuperMimic/blob/main/docs/library.md); the G1 application under `tasks` is a complete, commented example.
 
 ## Repository Structure
 
@@ -99,7 +99,7 @@ src/unisupermimic/                 # the library (PyPI: unisupermimic)
 │       ├── graphs.py              # Explicit CUDA-graph replay
 │       └── logger.py              # SuperMimicLogger: the Rich / TensorBoard / CSV sink
 tests/                             # library tests (fake task, graphs, checkpoints)
-tasks/g1_super_mimic/              # the G1 application (distribution: unisupermimic-g1)
+tasks/                           # the G1 application (distribution: unisupermimic-g1)
 │   ├── src/unisupermimic_g1/
 │   │   ├── env.py, mdp.py         # Manager-Based environment, motion and MDP terms
 │   │   ├── evaluate.py, render.py # Deterministic evaluation and rendering
@@ -271,7 +271,7 @@ uv run unisupermimic-train \
   training.log_dir=runs/supermimic_motrix_001
 ```
 
-Use the same `task=g1_super_mimic/<backend>` override when resuming or evaluating a MuJoCo or Motrix run. All three backends apply the same friction, center-of-mass, and joint-offset domain randomization. Use Hydra syntax for other configuration overrides. For a quick smoke run, override options such as `algo.num_envs`, `algo.iterations`, `algo.wm_hidden`, `algo.policy_hidden`, and `algo.compile=false`. See `tasks/g1_super_mimic/src/unisupermimic_g1/conf/supermimic/config.yaml` for the complete default configuration.
+Use the same `task=g1_super_mimic/<backend>` override when resuming or evaluating a MuJoCo or Motrix run. All three backends apply the same friction, center-of-mass, and joint-offset domain randomization. Use Hydra syntax for other configuration overrides. For a quick smoke run, override options such as `algo.num_envs`, `algo.iterations`, `algo.wm_hidden`, `algo.policy_hidden`, and `algo.compile=false`. See `tasks/src/unisupermimic_g1/conf/supermimic/config.yaml` for the complete default configuration.
 
 The optimizer remains Adam by default. To use Muon for the hidden weight matrices of the policy and world model (with Adam retained for input/output layers, vectors, normalizers, and the critic), add:
 

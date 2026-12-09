@@ -30,7 +30,7 @@ jobs:
           from pathlib import Path
 
           tag_version = os.environ["GITHUB_REF_NAME"].removeprefix("v")
-          projects = [Path("pyproject.toml"), Path("tasks/g1_super_mimic/pyproject.toml")]
+          projects = [Path("pyproject.toml"), Path("tasks/pyproject.toml")]
           for project in projects:
               with project.open("rb") as stream:
                   version = tomllib.load(stream)["project"]["version"]

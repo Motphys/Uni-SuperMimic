@@ -4,7 +4,7 @@
 env:
   seed: null
   scene:
-    model_file: tasks/g1_super_mimic/src/unisupermimic_g1/assets/robots/g1/scene_supermimic.xml
+    model_file: tasks/src/unisupermimic_g1/assets/robots/g1/scene_supermimic.xml
     default_keyframe_name: stand
     entities:
       robot:
@@ -91,7 +91,7 @@ env:
     motion:
       _target_: unisupermimic_g1.manager_terms.SuperMimicCommandCfg
       entity_name: robot
-      mjcf_path: tasks/g1_super_mimic/src/unisupermimic_g1/assets/robots/g1/supermimic.xml
+      mjcf_path: tasks/src/unisupermimic_g1/assets/robots/g1/supermimic.xml
       eval_mode: false
       compile: true
       gamma: 0.99
@@ -118,46 +118,46 @@ env:
       speed_bodies: [3, 6, 9, 11]
       resampling_time_range: [1.0e9, 1.0e9]
       motion_files:
-        - tasks/g1_super_mimic/src/unisupermimic_g1/assets/motions/g1/lafan1_supermimic/dance1_subject1.csv
-        - tasks/g1_super_mimic/src/unisupermimic_g1/assets/motions/g1/lafan1_supermimic/dance1_subject2.csv
-        - tasks/g1_super_mimic/src/unisupermimic_g1/assets/motions/g1/lafan1_supermimic/dance1_subject3.csv
-        - tasks/g1_super_mimic/src/unisupermimic_g1/assets/motions/g1/lafan1_supermimic/dance2_subject1.csv
-        - tasks/g1_super_mimic/src/unisupermimic_g1/assets/motions/g1/lafan1_supermimic/dance2_subject2.csv
-        - tasks/g1_super_mimic/src/unisupermimic_g1/assets/motions/g1/lafan1_supermimic/dance2_subject3.csv
-        - tasks/g1_super_mimic/src/unisupermimic_g1/assets/motions/g1/lafan1_supermimic/dance2_subject4.csv
-        - tasks/g1_super_mimic/src/unisupermimic_g1/assets/motions/g1/lafan1_supermimic/dance2_subject5.csv
-        - tasks/g1_super_mimic/src/unisupermimic_g1/assets/motions/g1/lafan1_supermimic/fallAndGetUp1_subject1.csv
-        - tasks/g1_super_mimic/src/unisupermimic_g1/assets/motions/g1/lafan1_supermimic/fallAndGetUp1_subject4.csv
-        - tasks/g1_super_mimic/src/unisupermimic_g1/assets/motions/g1/lafan1_supermimic/fallAndGetUp1_subject5.csv
-        - tasks/g1_super_mimic/src/unisupermimic_g1/assets/motions/g1/lafan1_supermimic/fallAndGetUp2_subject2.csv
-        - tasks/g1_super_mimic/src/unisupermimic_g1/assets/motions/g1/lafan1_supermimic/fallAndGetUp2_subject3.csv
-        - tasks/g1_super_mimic/src/unisupermimic_g1/assets/motions/g1/lafan1_supermimic/fallAndGetUp3_subject1.csv
-        - tasks/g1_super_mimic/src/unisupermimic_g1/assets/motions/g1/lafan1_supermimic/fight1_subject2.csv
-        - tasks/g1_super_mimic/src/unisupermimic_g1/assets/motions/g1/lafan1_supermimic/fight1_subject3.csv
-        - tasks/g1_super_mimic/src/unisupermimic_g1/assets/motions/g1/lafan1_supermimic/fight1_subject5.csv
-        - tasks/g1_super_mimic/src/unisupermimic_g1/assets/motions/g1/lafan1_supermimic/fightAndSports1_subject1.csv
-        - tasks/g1_super_mimic/src/unisupermimic_g1/assets/motions/g1/lafan1_supermimic/fightAndSports1_subject4.csv
-        - tasks/g1_super_mimic/src/unisupermimic_g1/assets/motions/g1/lafan1_supermimic/jumps1_subject1.csv
-        - tasks/g1_super_mimic/src/unisupermimic_g1/assets/motions/g1/lafan1_supermimic/jumps1_subject2.csv
-        - tasks/g1_super_mimic/src/unisupermimic_g1/assets/motions/g1/lafan1_supermimic/jumps1_subject5.csv
-        - tasks/g1_super_mimic/src/unisupermimic_g1/assets/motions/g1/lafan1_supermimic/run1_subject2.csv
-        - tasks/g1_super_mimic/src/unisupermimic_g1/assets/motions/g1/lafan1_supermimic/run1_subject5.csv
-        - tasks/g1_super_mimic/src/unisupermimic_g1/assets/motions/g1/lafan1_supermimic/run2_subject1.csv
-        - tasks/g1_super_mimic/src/unisupermimic_g1/assets/motions/g1/lafan1_supermimic/run2_subject4.csv
-        - tasks/g1_super_mimic/src/unisupermimic_g1/assets/motions/g1/lafan1_supermimic/sprint1_subject2.csv
-        - tasks/g1_super_mimic/src/unisupermimic_g1/assets/motions/g1/lafan1_supermimic/sprint1_subject4.csv
-        - tasks/g1_super_mimic/src/unisupermimic_g1/assets/motions/g1/lafan1_supermimic/walk1_subject1.csv
-        - tasks/g1_super_mimic/src/unisupermimic_g1/assets/motions/g1/lafan1_supermimic/walk1_subject2.csv
-        - tasks/g1_super_mimic/src/unisupermimic_g1/assets/motions/g1/lafan1_supermimic/walk1_subject5.csv
-        - tasks/g1_super_mimic/src/unisupermimic_g1/assets/motions/g1/lafan1_supermimic/walk2_subject1.csv
-        - tasks/g1_super_mimic/src/unisupermimic_g1/assets/motions/g1/lafan1_supermimic/walk2_subject3.csv
-        - tasks/g1_super_mimic/src/unisupermimic_g1/assets/motions/g1/lafan1_supermimic/walk2_subject4.csv
-        - tasks/g1_super_mimic/src/unisupermimic_g1/assets/motions/g1/lafan1_supermimic/walk3_subject1.csv
-        - tasks/g1_super_mimic/src/unisupermimic_g1/assets/motions/g1/lafan1_supermimic/walk3_subject2.csv
-        - tasks/g1_super_mimic/src/unisupermimic_g1/assets/motions/g1/lafan1_supermimic/walk3_subject3.csv
-        - tasks/g1_super_mimic/src/unisupermimic_g1/assets/motions/g1/lafan1_supermimic/walk3_subject4.csv
-        - tasks/g1_super_mimic/src/unisupermimic_g1/assets/motions/g1/lafan1_supermimic/walk3_subject5.csv
-        - tasks/g1_super_mimic/src/unisupermimic_g1/assets/motions/g1/lafan1_supermimic/walk4_subject1.csv
+        - tasks/src/unisupermimic_g1/assets/motions/g1/lafan1_supermimic/dance1_subject1.csv
+        - tasks/src/unisupermimic_g1/assets/motions/g1/lafan1_supermimic/dance1_subject2.csv
+        - tasks/src/unisupermimic_g1/assets/motions/g1/lafan1_supermimic/dance1_subject3.csv
+        - tasks/src/unisupermimic_g1/assets/motions/g1/lafan1_supermimic/dance2_subject1.csv
+        - tasks/src/unisupermimic_g1/assets/motions/g1/lafan1_supermimic/dance2_subject2.csv
+        - tasks/src/unisupermimic_g1/assets/motions/g1/lafan1_supermimic/dance2_subject3.csv
+        - tasks/src/unisupermimic_g1/assets/motions/g1/lafan1_supermimic/dance2_subject4.csv
+        - tasks/src/unisupermimic_g1/assets/motions/g1/lafan1_supermimic/dance2_subject5.csv
+        - tasks/src/unisupermimic_g1/assets/motions/g1/lafan1_supermimic/fallAndGetUp1_subject1.csv
+        - tasks/src/unisupermimic_g1/assets/motions/g1/lafan1_supermimic/fallAndGetUp1_subject4.csv
+        - tasks/src/unisupermimic_g1/assets/motions/g1/lafan1_supermimic/fallAndGetUp1_subject5.csv
+        - tasks/src/unisupermimic_g1/assets/motions/g1/lafan1_supermimic/fallAndGetUp2_subject2.csv
+        - tasks/src/unisupermimic_g1/assets/motions/g1/lafan1_supermimic/fallAndGetUp2_subject3.csv
+        - tasks/src/unisupermimic_g1/assets/motions/g1/lafan1_supermimic/fallAndGetUp3_subject1.csv
+        - tasks/src/unisupermimic_g1/assets/motions/g1/lafan1_supermimic/fight1_subject2.csv
+        - tasks/src/unisupermimic_g1/assets/motions/g1/lafan1_supermimic/fight1_subject3.csv
+        - tasks/src/unisupermimic_g1/assets/motions/g1/lafan1_supermimic/fight1_subject5.csv
+        - tasks/src/unisupermimic_g1/assets/motions/g1/lafan1_supermimic/fightAndSports1_subject1.csv
+        - tasks/src/unisupermimic_g1/assets/motions/g1/lafan1_supermimic/fightAndSports1_subject4.csv
+        - tasks/src/unisupermimic_g1/assets/motions/g1/lafan1_supermimic/jumps1_subject1.csv
+        - tasks/src/unisupermimic_g1/assets/motions/g1/lafan1_supermimic/jumps1_subject2.csv
+        - tasks/src/unisupermimic_g1/assets/motions/g1/lafan1_supermimic/jumps1_subject5.csv
+        - tasks/src/unisupermimic_g1/assets/motions/g1/lafan1_supermimic/run1_subject2.csv
+        - tasks/src/unisupermimic_g1/assets/motions/g1/lafan1_supermimic/run1_subject5.csv
+        - tasks/src/unisupermimic_g1/assets/motions/g1/lafan1_supermimic/run2_subject1.csv
+        - tasks/src/unisupermimic_g1/assets/motions/g1/lafan1_supermimic/run2_subject4.csv
+        - tasks/src/unisupermimic_g1/assets/motions/g1/lafan1_supermimic/sprint1_subject2.csv
+        - tasks/src/unisupermimic_g1/assets/motions/g1/lafan1_supermimic/sprint1_subject4.csv
+        - tasks/src/unisupermimic_g1/assets/motions/g1/lafan1_supermimic/walk1_subject1.csv
+        - tasks/src/unisupermimic_g1/assets/motions/g1/lafan1_supermimic/walk1_subject2.csv
+        - tasks/src/unisupermimic_g1/assets/motions/g1/lafan1_supermimic/walk1_subject5.csv
+        - tasks/src/unisupermimic_g1/assets/motions/g1/lafan1_supermimic/walk2_subject1.csv
+        - tasks/src/unisupermimic_g1/assets/motions/g1/lafan1_supermimic/walk2_subject3.csv
+        - tasks/src/unisupermimic_g1/assets/motions/g1/lafan1_supermimic/walk2_subject4.csv
+        - tasks/src/unisupermimic_g1/assets/motions/g1/lafan1_supermimic/walk3_subject1.csv
+        - tasks/src/unisupermimic_g1/assets/motions/g1/lafan1_supermimic/walk3_subject2.csv
+        - tasks/src/unisupermimic_g1/assets/motions/g1/lafan1_supermimic/walk3_subject3.csv
+        - tasks/src/unisupermimic_g1/assets/motions/g1/lafan1_supermimic/walk3_subject4.csv
+        - tasks/src/unisupermimic_g1/assets/motions/g1/lafan1_supermimic/walk3_subject5.csv
+        - tasks/src/unisupermimic_g1/assets/motions/g1/lafan1_supermimic/walk4_subject1.csv
   events:
     startup_context:
       _target_: unilab.managers.EventTermCfg

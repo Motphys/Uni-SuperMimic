@@ -29,8 +29,8 @@ from unisupermimic_g1.robot import (
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-# The G1 assets belong to the application package (``tasks/g1_super_mimic``).
-APP_ROOT = REPO_ROOT / "tasks" / "g1_super_mimic" / "src" / "unisupermimic_g1"
+# The G1 assets belong to the application package (``tasks``).
+APP_ROOT = REPO_ROOT / "tasks" / "src" / "unisupermimic_g1"
 G1_DIR = APP_ROOT / "assets" / "robots" / "g1"
 MESH_DIR = G1_DIR / "assets"
 URDF_PATH = MESH_DIR / "supermimic" / "g1_29dof_rev_1_0.urdf"

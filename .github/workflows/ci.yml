@@ -34,8 +34,8 @@ jobs:
         run: tools/ci_env.sh ${{ matrix.python }} --no-group app --extra tensorboard
       - name: Format, lint, types and docstrings
         run: |
-          uv run --no-sync ruff check src tests tools tasks/g1_super_mimic
-          uv run --no-sync ruff format --check src tests tools tasks/g1_super_mimic
+          uv run --no-sync ruff check src tests tools tasks
+          uv run --no-sync ruff format --check src tests tools tasks
           uv run --no-sync mypy src/unisupermimic
           uv run --no-sync pyright src/unisupermimic
           uv run --no-sync interrogate src/unisupermimic
@@ -61,14 +61,14 @@ jobs:
         with:
           enable-cache: true
       - name: Install the workspace on the CPU build of torch
-        run: tools/ci_env.sh 3.12 --editable tasks/g1_super_mimic
+        run: tools/ci_env.sh 3.12 --editable tasks
       - name: Application types
         run: |
-          uv run --no-sync mypy tasks/g1_super_mimic/src/unisupermimic_g1
-          uv run --no-sync pyright tasks/g1_super_mimic/src/unisupermimic_g1
+          uv run --no-sync mypy tasks/src/unisupermimic_g1
+          uv run --no-sync pyright tasks/src/unisupermimic_g1
       - name: Prepare the G1 robot and the LAFAN1 motions
         run: uv run --no-sync tools/prepare_supermimic_assets.py
       - name: Application tests
-        run: uv run --no-sync pytest tasks/g1_super_mimic/tests -m 'not slow'
+        run: uv run --no-sync pytest tasks/tests -m 'not slow'
       - name: Training entrypoint composes the task
         run: uv run --no-sync unisupermimic-train --help

@@ -56,7 +56,7 @@ Issues = "https://github.com/Motphys/Uni-SuperMimic/issues"
 
 [dependency-groups]
 dev = ["pytest", "ruff", "mypy", "pyright>=1.1.408", "interrogate"]
-# The G1 reference application under tasks/g1_super_mimic: installed editable in
+# The G1 reference application in tasks/: installed editable in
 # every development environment so `unisupermimic-train` and its tests run from
 # a checkout. It is not part of the library distribution.
 app = ["unisupermimic-g1"]
@@ -80,12 +80,12 @@ triton-rocm = [
 unisupermimic-g1 = { workspace = true }
 
 [tool.uv.workspace]
-members = ["tasks/g1_super_mimic"]
+members = ["tasks"]
 
 [tool.ruff]
 line-length = 100
 target-version = "py311"
-src = ["src", "tasks/g1_super_mimic/src"]
+src = ["src", "tasks/src"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "N", "W"]
@@ -93,7 +93,7 @@ ignore = ["E501", "N806", "E402", "F401", "N801", "F821", "E741", "N802", "N803"
 
 [tool.mypy]
 python_version = "3.11"
-mypy_path = "src:tasks/g1_super_mimic/src"
+mypy_path = "src:tasks/src"
 warn_return_any = true
 warn_unused_configs = true
 ignore_missing_imports = true
@@ -106,7 +106,7 @@ fail-under = 100
 exclude = ["tests", "tasks", "tools", "build", "dist"]
 
 [tool.pytest.ini_options]
-testpaths = ["tests", "tasks/g1_super_mimic/tests"]
+testpaths = ["tests", "tasks/tests"]
 pythonpath = ["."]
 markers = [
     "slow: long-running training or production backend tests",
@@ -118,6 +118,6 @@ addopts = "--tb=short -m 'not slow'"
 pythonVersion = "3.11"
 venvPath = "."
 venv = ".venv"
-include = ["src/unisupermimic", "tasks/g1_super_mimic/src/unisupermimic_g1"]
+include = ["src/unisupermimic", "tasks/src/unisupermimic_g1"]
 reportMissingImports = "warning"
 reportMissingModuleSource = "none"

@@ -2341,7 +2341,7 @@ requires-dist = [
 provides-extras = ["tensorboard"]
 
 [package.metadata.requires-dev]
-app = [{ name = "unisupermimic-g1", editable = "tasks/g1_super_mimic" }]
+app = [{ name = "unisupermimic-g1", editable = "tasks" }]
 dev = [
     { name = "interrogate" },
     { name = "mypy" },
@@ -2353,7 +2353,7 @@ dev = [
 [[package]]
 name = "unisupermimic-g1"
 version = "0.1.4"
-source = { editable = "tasks/g1_super_mimic" }
+source = { editable = "tasks" }
 dependencies = [
     { name = "imageio", extra = ["ffmpeg"] },
     { name = "mujoco" },

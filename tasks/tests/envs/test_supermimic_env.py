@@ -90,14 +90,12 @@ def _runtime_cfg(
     from unilab.base.config_adapter import EnvConfigAdapter
     from unilab.base.config_materialization import apply_cfg_overrides
 
-    root = Path(__file__).resolve().parents[4]
+    root = Path(__file__).resolve().parents[3]
     clip_path = tmp_path / "motion.csv"
     _write_runtime_clip(clip_path, rotating=rotating_clip)
     registry.ensure_registries()
     GlobalHydra.instance().clear()
-    conf_dir = (
-        root / "tasks" / "g1_super_mimic" / "src" / "unisupermimic_g1" / "conf" / "supermimic"
-    )
+    conf_dir = root / "tasks" / "src" / "unisupermimic_g1" / "conf" / "supermimic"
     with initialize_config_dir(config_dir=str(conf_dir), version_base="1.3"):
         owner = compose("config", overrides=[f"task=g1_super_mimic/{backend}"])
     override = EnvConfigAdapter(owner, root_dir=root).build_task_env_cfg_override()

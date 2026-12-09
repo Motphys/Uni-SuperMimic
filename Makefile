@@ -1,4 +1,4 @@
-APP = tasks/g1_super_mimic
+APP = tasks
 LINT_PATHS = src tests tools $(APP)
 
 .PHONY: check check-docstrings test test-all build

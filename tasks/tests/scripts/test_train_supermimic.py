@@ -31,10 +31,8 @@ from unisupermimic_g1.sim2sim import extract_contract_snapshot, restore_contract
 
 
 def _compose(backend: str = "mjwarp", *, recipe: str = "config") -> Any:
-    root = Path(__file__).resolve().parents[4]
-    conf_dir = (
-        root / "tasks" / "g1_super_mimic" / "src" / "unisupermimic_g1" / "conf" / "supermimic"
-    )
+    root = Path(__file__).resolve().parents[3]
+    conf_dir = root / "tasks" / "src" / "unisupermimic_g1" / "conf" / "supermimic"
     GlobalHydra.instance().clear()
     with initialize_config_dir(config_dir=str(conf_dir), version_base="1.3"):
         return compose(recipe, overrides=[f"task=g1_super_mimic/{backend}"])
@@ -188,8 +186,8 @@ def test_default_models_resolve_to_installed_package_outside_checkout(
     assert override["commands"]["motion"]["mjcf_path"] == str(DEFAULT_MODEL)
     assert DEFAULT_SCENE.is_file()
     assert DEFAULT_MODEL.is_file()
-    assert cfg.env.scene.model_file.startswith("tasks/g1_super_mimic/")
-    assert cfg.env.commands.motion.mjcf_path.startswith("tasks/g1_super_mimic/")
+    assert cfg.env.scene.model_file.startswith("tasks/")
+    assert cfg.env.commands.motion.mjcf_path.startswith("tasks/")
 
 
 def test_custom_model_paths_are_preserved(tmp_path: Path) -> None:

@@ -12,8 +12,8 @@ UniSuperMimic 遵循[语义化版本](https://semver.org/)。每项用户可见�
 
 ### Changed / 变更
 
-- G1 task modules now live directly under `unisupermimic_g1` rather than the redundant `unisupermimic_g1.tasks.g1_super_mimic` package. Run snapshots using the previous module paths remain compatible.
-  G1 任务模块现在直接位于 `unisupermimic_g1` 下，不再使用冗余的 `unisupermimic_g1.tasks.g1_super_mimic` 包。使用原模块路径的运行快照保持兼容。
+- The G1 application is now a sibling uv project under `tasks/`, using the standard `tasks/src/unisupermimic_g1` package layout without duplicated project, task and module directories.
+  G1 应用现在是位于 `tasks/` 的独立 uv 项目，采用标准的 `tasks/src/unisupermimic_g1` 包布局，不再重复嵌套项目、任务和模块目录。
 
 ### Fixed / 修复
 

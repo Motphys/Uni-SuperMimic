@@ -15,7 +15,7 @@ from unisupermimic_g1.sim2sim import (
     translate_legacy_fields,
 )
 
-LIBRARY = "tasks/g1_super_mimic/src/unisupermimic_g1/assets/motions/g1/lafan1_supermimic/walk1_subject1.csv"
+LIBRARY = "tasks/src/unisupermimic_g1/assets/motions/g1/lafan1_supermimic/walk1_subject1.csv"
 
 
 def _cfg() -> DictConfig:
@@ -45,7 +45,7 @@ def _cfg() -> DictConfig:
                         "wm_structured": False,
                         "context_dim": 33,
                         "motion_files": [LIBRARY],
-                        "mjcf_path": "tasks/g1_super_mimic/src/unisupermimic_g1/assets/robots/g1/supermimic.xml",
+                        "mjcf_path": "tasks/src/unisupermimic_g1/assets/robots/g1/supermimic.xml",
                     }
                 },
             },
@@ -86,18 +86,6 @@ def test_unilab_to_downstream_relocation_is_strictly_compatible(tmp_path: Path) 
         json.dumps(snapshot).replace(
             "unisupermimic_g1",
             "unilab.tasks.motion_tracking.g1.supermimic",
-        )
-    )
-    _write_snapshot(tmp_path, snapshot)
-
-    assert resolve_sim2sim_config(tmp_path, cfg, strict=True) is cfg
-
-
-def test_nested_application_snapshot_modules_remain_compatible(tmp_path: Path) -> None:
-    cfg = _cfg()
-    snapshot = json.loads(
-        json.dumps(extract_contract_snapshot(cfg)).replace(
-            "unisupermimic_g1", "unisupermimic_g1.tasks.g1_super_mimic"
         )
     )
     _write_snapshot(tmp_path, snapshot)
