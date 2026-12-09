@@ -31,6 +31,7 @@ from unisupermimic import (
     CHECKPOINT_FORMAT,
     FloatingBaseCodec,
     MuonAdam,
+    Policy,
     SuperMimicConfig,
     SuperMimicLearner,
     SuperMimicLogger,
@@ -85,6 +86,92 @@ def test_seed_seeds_the_global_generators_before_the_networks_are_built(tmp_path
     torch.manual_seed(7)
     expected = SuperMimicLearner(FakeEnv(), make_config(), tmp_path / "expected")
     _assert_same_state(expected, seeded)
+
+
+def test_actor_factory_and_model_spec_checkpoint_roundtrip(tmp_path) -> None:
+    config = make_config()
+    model_spec = {"policy": {"name": "custom", "version": 1, "config": {"width": 8, "heads": 2}}}
+    calls = []
+
+    def factory(mdp, received_config):
+        calls.append((mdp, received_config))
+        return Policy(
+            mdp.obs_dim,
+            mdp.goal_dim,
+            mdp.codec.action_dim,
+            hist=mdp.history_length,
+            z_dim=config.z_dim,
+            hidden=config.policy_hidden,
+        )
+
+    learner = SuperMimicLearner(
+        FakeEnv(),
+        config,
+        tmp_path,
+        actor_factory=factory,
+        model_spec=model_spec,
+        seed=SEED,
+    )
+    assert calls == [(learner.mdp, config)]
+    model_spec["policy"]["name"] = "changed after construction"
+    assert learner.model_spec["policy"]["name"] == "custom"
+
+    learner.train(run=make_run())
+    checkpoint = torch.load(tmp_path / "last.pt", weights_only=True)
+    assert checkpoint["model_spec"] == learner.model_spec
+    assert "model_spec" not in checkpoint["task"]
+    assert "rng_state" in checkpoint
+    expected_random = torch.rand(4)
+
+    resumed = SuperMimicLearner(
+        FakeEnv(), config, tmp_path / "resumed", actor_factory=factory, seed=123
+    )
+    resumed.load(tmp_path / "last.pt")
+
+    assert resumed.model_spec == learner.model_spec
+    _assert_same_state(learner, resumed)
+    assert isinstance(learner.opt_pi, MuonAdam) and isinstance(resumed.opt_pi, MuonAdam)
+    for original, restored in zip(learner.opt_pi.momentum, resumed.opt_pi.momentum, strict=True):
+        torch.testing.assert_close(restored, original)
+    torch.testing.assert_close(torch.rand(4), expected_random)
+
+
+def test_actor_factory_validates_its_input_and_output(tmp_path) -> None:
+    with pytest.raises(ValueError, match="either actor or actor_factory"):
+        SuperMimicLearner(
+            FakeEnv(),
+            make_config(pi_opt="adam"),
+            tmp_path / "both",
+            actor=LinearActor(),
+            actor_factory=lambda mdp, config: LinearActor(),
+        )
+    with pytest.raises(TypeError, match="does not provide the SuperMimic actor contract"):
+        SuperMimicLearner(
+            FakeEnv(),
+            make_config(),
+            tmp_path / "invalid",
+            actor_factory=lambda mdp, config: object(),
+        )
+    with pytest.raises(TypeError):
+        SuperMimicLearner(
+            FakeEnv(), make_config(), tmp_path / "json", model_spec={"policy": object()}
+        )
+
+
+def test_custom_actor_declares_exact_muon_parameters(tmp_path) -> None:
+    config = make_config()
+    actor = Policy(6, 6, 2, hist=2, z_dim=config.z_dim, hidden=config.policy_hidden)
+    selected = actor.enc[2].weight
+    actor.muon_parameters = lambda: (selected,)
+
+    learner = SuperMimicLearner(FakeEnv(), config, tmp_path, actor=actor)
+
+    assert isinstance(learner.opt_pi, MuonAdam)
+    assert learner.opt_pi.muon_parameters == [selected]
+    adam_parameters = {
+        id(parameter) for group in learner.opt_pi.adam.param_groups for parameter in group["params"]
+    }
+    assert id(selected) not in adam_parameters
 
 
 def test_env_records_are_validated_against_the_contract(tmp_path) -> None:

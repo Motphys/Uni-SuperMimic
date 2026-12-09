@@ -9,6 +9,7 @@ import os
 import sys
 import tempfile
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
@@ -16,7 +17,13 @@ import torch
 from omegaconf import OmegaConf
 
 from unisupermimic import CHECKPOINT_FORMAT, JointTokenPolicy, Policy
-from unisupermimic.contracts import STATE_KEY, TRANSITION_KEY, spec_mismatches, task_spec
+from unisupermimic.contracts import (
+    STATE_KEY,
+    TRANSITION_KEY,
+    SuperMimicActor,
+    spec_mismatches,
+    task_spec,
+)
 from unisupermimic.inference import ActorRunner
 from unisupermimic_g1.tasks.g1_super_mimic.env import SUPPORTED_BACKENDS
 from unisupermimic_g1.tasks.g1_super_mimic.mdp import MAX_STEP_REWARD, MDP
@@ -35,6 +42,7 @@ EVAL_CSV_FIELDS = (
     "failed",
 )
 DEFAULT_EVAL_NUM_ENVS = 16_384
+PolicyLoader = Callable[[Any, dict, str | torch.device | None], SuperMimicActor]
 
 
 def _resolve_policy_device(
@@ -137,6 +145,8 @@ def make_actor_runner(
     checkpoint: dict,
     device: str | torch.device | None = None,
     policy_device: str | torch.device = "auto",
+    *,
+    policy_loader: PolicyLoader = load_policy,
 ) -> ActorRunner:
     """Build the inference actor (policy, history, goal) on the resolved inference device."""
     mdp = cast(MDP, env.supermimic_mdp)
@@ -144,7 +154,7 @@ def make_actor_runner(
     inference_device = _resolve_policy_device(torch.device(env.device), device, policy_device)
     if inference_device.type == "mps" and not torch.backends.mps.is_available():
         raise RuntimeError("MPS policy inference was requested but MPS is not available")
-    policy = load_policy(env, checkpoint, inference_device)
+    policy = cast(Any, policy_loader(env, checkpoint, inference_device))
     if inference_device.type == "mps":
         policy.amp_dtype = None
     return ActorRunner(policy, mdp, env.num_envs, device=inference_device)
@@ -156,11 +166,13 @@ def evaluate(
     checkpoint: dict,
     device: str | torch.device | None = None,
     policy_device: str | torch.device = "auto",
+    *,
+    policy_loader: PolicyLoader = load_policy,
 ) -> dict:
     """Evaluate every motion once from its first frame without observation/action noise."""
     mdp = cast(MDP, env.supermimic_mdp)
     motion = mdp.motion
-    runner = make_actor_runner(env, checkpoint, device, policy_device)
+    runner = make_actor_runner(env, checkpoint, device, policy_device, policy_loader=policy_loader)
 
     num_clips = len(motion.names)
     num_envs = int(env.num_envs)
@@ -614,6 +626,7 @@ def main(argv: list[str] | None = None) -> None:
 
 __all__ = [
     "EVAL_CSV_FIELDS",
+    "PolicyLoader",
     "SuperMimicPlaybackSession",
     "evaluate",
     "load_policy",

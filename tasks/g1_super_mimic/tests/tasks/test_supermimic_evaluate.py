@@ -265,6 +265,44 @@ def test_evaluate_first_done_history_and_return_aggregation(monkeypatch) -> None
     assert policy.amp_dtype is torch.bfloat16
 
 
+def test_evaluate_rebuilds_a_custom_policy_from_model_spec() -> None:
+    FakePolicy.instances = []
+    env = FakeEnv()
+    model_spec = {"policy": {"name": "custom", "version": 1, "config": {"width": 8}}}
+    checkpoint = _checkpoint(z_dim=4, hidden=[8], amp="none", deployed={})
+    checkpoint["model_spec"] = model_spec
+    loader_calls = []
+
+    def custom_loader(loader_env, loader_checkpoint, device):
+        loader_calls.append((loader_env, loader_checkpoint, device))
+        spec = loader_checkpoint.get("model_spec")
+        if spec is None:
+            raise ValueError("custom policy checkpoint is missing model_spec")
+        if spec != model_spec:
+            raise ValueError("custom policy model_spec does not match the loader")
+        policy = FakePolicy(3, 4, 2, hist=3, z_dim=4, hidden=(8,)).to(device)
+        policy.load_state_dict(loader_checkpoint["models"]["policy"])
+        policy.eval()
+        return policy
+
+    result = supermimic_evaluate.evaluate(
+        env, checkpoint, device="cpu", policy_device="cpu", policy_loader=custom_loader
+    )
+
+    assert result["n_failed"] == 1
+    assert loader_calls == [(env, checkpoint, torch.device("cpu"))]
+    assert len(FakePolicy.instances) == 1 and FakePolicy.instances[0].eval_mode
+
+    missing = copy.deepcopy(checkpoint)
+    del missing["model_spec"]
+    with pytest.raises(ValueError, match="missing model_spec"):
+        supermimic_evaluate.evaluate(env, missing, policy_loader=custom_loader)
+    mismatched = copy.deepcopy(checkpoint)
+    mismatched["model_spec"]["policy"]["config"]["width"] = 16
+    with pytest.raises(ValueError, match="does not match"):
+        supermimic_evaluate.evaluate(env, mismatched, policy_loader=custom_loader)
+
+
 def test_evaluate_recycles_environments_for_pending_clips(monkeypatch) -> None:
     FakePolicy.instances = []
     monkeypatch.setattr(supermimic_evaluate, "Policy", FakePolicy)
