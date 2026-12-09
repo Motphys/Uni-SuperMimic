@@ -71,7 +71,7 @@ if TYPE_CHECKING:
     from unisupermimic.training.replay import ReplayBuffer
     from unisupermimic.training.sink import IterationReport, LogPeriod, SilentSink, TrainingSink
 
-__version__ = "0.1.5"
+__version__ = "0.2.0"
 
 _LAZY_ATTRS: dict[str, str] = {
     "ALGORITHM": "unisupermimic.training.learner",

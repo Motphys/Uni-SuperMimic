@@ -2260,7 +2260,7 @@ motrix = [
 
 [[package]]
 name = "unisupermimic"
-version = "0.1.5"
+version = "0.2.0"
 source = { editable = "." }
 dependencies = [
     { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
@@ -2307,7 +2307,7 @@ dev = [
 
 [[package]]
 name = "unisupermimic-g1"
-version = "0.1.5"
+version = "0.2.0"
 source = { editable = "tasks" }
 dependencies = [
     { name = "imageio", extra = ["ffmpeg"] },

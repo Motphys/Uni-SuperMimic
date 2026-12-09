@@ -3,6 +3,13 @@
 UniSuperMimic follows [Semantic Versioning](https://semver.org/). Every user-visible change lands under `Unreleased` with an English entry followed by its Chinese translation; release maintainers rename the section at release time.
 UniSuperMimic 遵循[语义化版本](https://semver.org/)。每项用户可见的变更先记录在 `Unreleased` 下（英文在前、中文在后），发版时由维护者改写为版本号。
 
+## 0.2.0 (2026-12-09)
+
+### Changed / 变更
+
+- Republishes the 0.1.5 codebase as 0.2.0; no functional changes. `unisupermimic-g1` is now fully releasable from the GitHub Actions trusted publisher.
+  将 0.1.5 代码以 0.2.0 重新发布，无功能变更。`unisupermimic-g1` 现已接入 GitHub Actions trusted publisher，可完全由 CI 发布。
+
 ## 0.1.5 (2026-12-09)
 
 ### Added / 新增
