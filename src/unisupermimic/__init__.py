@@ -61,7 +61,12 @@ if TYPE_CHECKING:
         world_model_error,
         world_model_rollout,
     )
-    from unisupermimic.training.learner import ALGORITHM, CHECKPOINT_FORMAT, SuperMimicLearner
+    from unisupermimic.training.learner import (
+        ALGORITHM,
+        CHECKPOINT_FORMAT,
+        ActorFactory,
+        SuperMimicLearner,
+    )
     from unisupermimic.training.logger import SuperMimicLogger
     from unisupermimic.training.replay import ReplayBuffer
     from unisupermimic.training.sink import IterationReport, LogPeriod, SilentSink, TrainingSink
@@ -71,6 +76,7 @@ __version__ = "0.1.4"
 _LAZY_ATTRS: dict[str, str] = {
     "ALGORITHM": "unisupermimic.training.learner",
     "AR1": "unisupermimic.runtime",
+    "ActorFactory": "unisupermimic.training.learner",
     "ActorRunner": "unisupermimic.inference",
     "CHECKPOINT_FORMAT": "unisupermimic.training.learner",
     "CapturedUpdate": "unisupermimic.training.graphs",
@@ -126,6 +132,7 @@ __all__ = [
     "__version__",
     "ALGORITHM",
     "AR1",
+    "ActorFactory",
     "ActorRunner",
     "CHECKPOINT_FORMAT",
     "CapturedUpdate",
