@@ -3,6 +3,15 @@
 UniSuperMimic follows [Semantic Versioning](https://semver.org/). Every user-visible change lands under `Unreleased` with an English entry followed by its Chinese translation; release maintainers rename the section at release time.
 UniSuperMimic 遵循[语义化版本](https://semver.org/)。每项用户可见的变更先记录在 `Unreleased` 下（英文在前、中文在后），发版时由维护者改写为版本号。
 
+## Unreleased
+
+### Added / 新增
+
+- `env.commands.motion.critic_feature_mode` selects the G1 critic inputs: `goal` keeps the existing invariant-state, dense-goal and context features, while `tracking` adds joint, body, root and relative-rotation tracking errors and retains the dense goal. The setting changes only privileged training features, not policy observations, rewards or evaluation.
+  `env.commands.motion.critic_feature_mode` 选择 G1 critic 输入：`goal` 保持现有不变量状态、dense goal 与上下文特征，`tracking` 增加关节、body、root 与相对旋转跟踪误差，同时保留 dense goal。该设置仅改变训练时的特权特征，不改变策略观测、奖励或评估。
+- `env.commands.motion.observation_mode=tracking` restores the 99-channel reference-tracking policy observation, including joint offsets and relative root rotation; the default `proprio` mode keeps the existing 93-channel observation. Checkpoints and evaluation inherit the selected mode through the run contract.
+  `env.commands.motion.observation_mode=tracking` 恢复 99 维参考跟踪策略观测，包括关节偏置与根节点相对旋转；默认 `proprio` 模式保持现有 93 维观测。checkpoint 与评估通过 run contract 继承所选模式。
+
 ## 0.2.0 (2026-12-09)
 
 ### Changed / 变更

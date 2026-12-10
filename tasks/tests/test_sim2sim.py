@@ -43,6 +43,8 @@ def _cfg() -> DictConfig:
                         "goal_frames": 10,
                         "history_length": 10,
                         "wm_structured": False,
+                        "critic_feature_mode": "goal",
+                        "observation_mode": "proprio",
                         "context_dim": 33,
                         "motion_files": [LIBRARY],
                         "mjcf_path": "tasks/src/unisupermimic_g1/assets/robots/g1/supermimic.xml",
@@ -67,6 +69,8 @@ def test_snapshot_contains_supermimic_policy_and_motion_fields() -> None:
     assert snapshot["env.commands.motion.goal_frames"] == 10
     assert snapshot["env.commands.motion.history_length"] == 10
     assert snapshot["env.commands.motion.wm_structured"] is False
+    assert snapshot["env.commands.motion.critic_feature_mode"] == "goal"
+    assert snapshot["env.commands.motion.observation_mode"] == "proprio"
     assert snapshot["algo.policy_hidden"] == [2048, 1024, 512, 256]
     assert snapshot["model_spec"]["policy"]["name"] == "mlp"
     assert snapshot["model_spec"]["policy"]["config"]["hidden"] == [2048, 1024, 512, 256]
@@ -141,6 +145,8 @@ def _legacy_snapshot() -> dict:
     )
     del snapshot["env.commands.motion.history_length"]
     del snapshot["env.commands.motion.wm_structured"]
+    del snapshot["env.commands.motion.critic_feature_mode"]
+    del snapshot["env.commands.motion.observation_mode"]
     snapshot["algo.hist"] = 10
     snapshot["algo.wm_structured"] = True
     snapshot["algo.goal_frames"] = 10
@@ -159,6 +165,8 @@ def test_legacy_snapshot_keys_are_translated_and_retired_keys_dropped() -> None:
     assert translated["env.commands.motion.history_length"] == 10
     assert translated["env.commands.motion.wm_structured"] is True
     assert translated["env.commands.motion.goal_frames"] == 10
+    assert translated["env.commands.motion.critic_feature_mode"] == "goal"
+    assert translated["env.commands.motion.observation_mode"] == "proprio"
     assert not {
         "algo.hist",
         "algo.wm_structured",
@@ -204,6 +212,8 @@ def test_restore_contract_applies_the_task_settings_of_a_run() -> None:
     snapshot["env.commands.motion.goal_frames"] = 4
     snapshot["env.commands.motion.history_length"] = 6
     snapshot["env.commands.motion.wm_structured"] = True
+    snapshot["env.commands.motion.critic_feature_mode"] = "tracking"
+    snapshot["env.commands.motion.observation_mode"] = "tracking"
     snapshot["algo.policy_hidden"] = [512, 256]
 
     restore_contract(cfg, snapshot)
@@ -212,6 +222,8 @@ def test_restore_contract_applies_the_task_settings_of_a_run() -> None:
     assert cfg.env.commands.motion.goal_frames == 4
     assert cfg.env.commands.motion.history_length == 6
     assert cfg.env.commands.motion.wm_structured is True
+    assert cfg.env.commands.motion.critic_feature_mode == "tracking"
+    assert cfg.env.commands.motion.observation_mode == "tracking"
     assert cfg.algo.policy_hidden == [512, 256]
 
 

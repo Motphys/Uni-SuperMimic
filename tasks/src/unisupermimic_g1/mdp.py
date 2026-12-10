@@ -25,6 +25,7 @@ STATE_DIM = 13 + 2 * NUM_J
 # Upstream-aligned sensor proprio: [gravity_b(3), base_ang_vel(3),
 # joint_pos_rel(N), joint_vel(N), last_action(N)].
 OBS_DIM = 3 + 3 + NUM_J + NUM_J + NUM_J
+TRACKING_OBS_DIM = 3 * NUM_J + 12
 # Local goal encoding (kept): dense stride-1 window of heading-frame features —
 # root position delta, rot6d, local velocities, and joint targets per frame.
 # The same per-frame width feeds the critic's goal block.
@@ -43,6 +44,16 @@ OBS_NOISE = torch.cat(
         torch.full((NUM_J,), 0.01),
         torch.full((NUM_J,), 0.5),
         torch.zeros(NUM_J),
+    )
+)
+TRACKING_OBS_NOISE = torch.cat(
+    (
+        torch.full((NUM_J,), 0.01),
+        torch.full((NUM_J,), 0.5),
+        torch.full((3,), 0.2),
+        torch.full((3,), 0.05),
+        torch.zeros(NUM_J),
+        torch.full((6,), 0.05),
     )
 )
 MAX_STEP_REWARD = (4 * 1.0 + 2 * 0.5) * CONTROL_DT
@@ -118,6 +129,8 @@ class MDP(MdpBase):
         cfg: RewardCfg | None = None,
         goal_frames: int = 10,
         history_length: int = HISTORY_LENGTH,
+        critic_feature_mode: str = "goal",
+        observation_mode: str = "proprio",
     ):
         if default_q.shape != (NUM_J,):
             raise ValueError(
@@ -125,10 +138,17 @@ class MDP(MdpBase):
             )
         if codec.num_joints != NUM_J:
             raise ValueError(f"SuperMimic requires a {NUM_J}-joint floating-base codec")
+        if critic_feature_mode not in ("goal", "tracking"):
+            raise ValueError("critic_feature_mode must be 'goal' or 'tracking'")
+        if observation_mode not in ("proprio", "tracking"):
+            raise ValueError("observation_mode must be 'proprio' or 'tracking'")
         self.kin = kin
         self.motion = motion
         self.codec = codec
         self.cfg = RewardCfg() if cfg is None else cfg
+        self.critic_feature_mode = critic_feature_mode
+        self.observation_mode = observation_mode
+        self.obs_dim = TRACKING_OBS_DIM if observation_mode == "tracking" else OBS_DIM
         if isinstance(goal_frames, bool) or goal_frames <= 0:
             raise ValueError(f"goal_frames must be positive, got {goal_frames}")
         if isinstance(history_length, bool) or history_length <= 0:
@@ -142,7 +162,8 @@ class MDP(MdpBase):
         self.soft_lo = middle - half_range * self.cfg.soft_limit_factor
         self.soft_hi = middle + half_range * self.cfg.soft_limit_factor
         device = default_q.device
-        self.obs_noise = OBS_NOISE.to(device)
+        noise = TRACKING_OBS_NOISE if observation_mode == "tracking" else OBS_NOISE
+        self.obs_noise = noise.to(device)
         self._compile_backend: str | None = None
 
     def compile_step_path(self, backend: str | None = None) -> None:
@@ -204,16 +225,24 @@ class MDP(MdpBase):
         context: torch.Tensor,
         aux: dict[str, torch.Tensor],
     ) -> torch.Tensor:
-        """Return the upstream-aligned 93D noise-free sensor observation.
-
-        Layout: ``[projected_gravity(3), base_ang_vel(3), joint_pos_rel(N),
-        joint_vel(N), last_action(N)]`` — the same channel order and widths as
-        the original implementation's proprio group.
-        """
+        """Return the configured noise-free proprio or reference-tracking observation."""
         assert previous_action is not None
         _, rotation, _, angular_velocity, joint_pos, joint_vel = state
         rotation_t = rotation.transpose(-1, -2)
         gravity = -rotation[..., 2, :]
+        if self.observation_mode == "tracking":
+            relative_rotation = mat_to_6d(matmul(rotation_t, self.motion.ref_state(aux["f"])[1]))
+            return torch.cat(
+                (
+                    joint_pos - self.default_q - context[..., 1:30],
+                    joint_vel,
+                    matvec(rotation_t, angular_velocity),
+                    gravity,
+                    previous_action,
+                    relative_rotation,
+                ),
+                -1,
+            )
         return torch.cat(
             (
                 gravity,
@@ -367,17 +396,41 @@ class MDP(MdpBase):
         aux: dict[str, torch.Tensor],
         normalized_context: torch.Tensor,
     ) -> torch.Tensor:
-        """Return the privileged critic input: ``rep_state || goal || sim_ctx``.
+        """Return the configured privileged state, tracking and reference features."""
+        frames = aux["f"]
+        goal = self.motion.goal(frames, self.goal_frames)
+        if self.critic_feature_mode == "goal":
+            return torch.cat((invariant_features(state), goal, normalized_context), -1)
 
-        The goal block is the same dense local window the policy consumes, so
-        actor and critic share one goal representation.
-        """
-        goal = self.motion.goal(aux["f"], self.goal_frames)
+        position, rotation, linear_velocity, angular_velocity, joint_pos, joint_vel = state
+        heading_t = yaw_mat(rotation).transpose(-1, -2)
+        ref_p, ref_R, _, _, ref_q, _ = self.motion.ref_state(frames)
+        body_p = self.kin.forward(
+            position,
+            rotation,
+            linear_velocity,
+            angular_velocity,
+            joint_pos,
+            joint_vel,
+        )[0]
+        delta_rotation = yaw_mat(matmul(rotation, ref_R.transpose(-1, -2)))
+        anchor = torch.cat((position[..., :2], ref_p[..., 2:3]), -1)
+        reference_body_p = self.motion.body_state(frames)[0]
+        ref_body_p = anchor.unsqueeze(-2) + matvec(
+            delta_rotation.unsqueeze(-3), reference_body_p - ref_p.unsqueeze(-2)
+        )
+        body_error = matvec(heading_t.unsqueeze(-3), ref_body_p - body_p).flatten(-2)
+        root_error = matvec(heading_t, ref_p - position)
+        relative_rotation = mat_to_6d(matmul(rotation.transpose(-1, -2), ref_R))
         return torch.cat(
             (
                 invariant_features(state),
-                goal,
+                ref_q - joint_pos,
+                body_error,
+                root_error,
+                relative_rotation,
                 normalized_context,
+                goal,
             ),
             -1,
         )

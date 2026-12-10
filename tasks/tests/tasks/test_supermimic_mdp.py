@@ -9,7 +9,7 @@ import torch
 
 from unisupermimic.contracts import SuperMimicMdp
 from unisupermimic.contracts.codec import FloatingBaseCodec
-from unisupermimic.contracts.geometry import mat_to_quat
+from unisupermimic.contracts.geometry import mat_to_6d, mat_to_quat
 from unisupermimic_g1.kinematics import G1Kinematics
 from unisupermimic_g1.mdp import (
     GOAL_FRAME_DIM,
@@ -274,6 +274,67 @@ def test_observation_supports_bptt_history(library) -> None:
 
     assert obs.shape == (2, 3, 93)
     torch.testing.assert_close(obs[..., 6:35], state[4] - mdp.default_q)
+
+
+def test_tracking_observation_restores_reference_channels_and_noise(library) -> None:
+    kin, motion, mdp = library
+    tracking = MDP(kin, motion, mdp.default_q, _codec(), observation_mode="tracking")
+    frames = torch.tensor([0, 102])
+    state = motion.ref_state(frames)
+    previous_action = torch.zeros(2, 29)
+    context = torch.full((2, 33), 0.01)
+    obs = tracking.observe(state, previous_action, context, MDP.aux(frames))
+    assert tracking.obs_dim == 99
+    assert obs.shape == (2, 99)
+    torch.testing.assert_close(obs[:, :29], state[4] - mdp.default_q - context[:, 1:30])
+    torch.testing.assert_close(obs[:, 64:93], previous_action)
+    torch.testing.assert_close(
+        obs[:, 93:99], mat_to_6d(torch.eye(3).expand(2, 3, 3)), atol=1e-6, rtol=0.0
+    )
+    torch.testing.assert_close(tracking.obs_noise[-6:], torch.full((6,), 0.05))
+
+
+def test_tracking_critic_features_include_reference_errors_and_dense_goal(library) -> None:
+    kin, motion, mdp = library
+    tracking = MDP(
+        kin,
+        motion,
+        mdp.default_q,
+        _codec(),
+        critic_feature_mode="tracking",
+    )
+    frames = torch.tensor([0, 102])
+    state = motion.ref_state(frames)
+    aux = MDP.aux(frames)
+    context = torch.zeros(2, mdp.context_dim)
+    features = tracking.critic_features(state, aux, context)
+    body_dim = 3 * len(TRACKED_BODIES)
+    tracking_dim = mdp.codec.num_joints + body_dim + 3 + 6
+    goal_dim = mdp.goal_dim
+    assert features.shape == (
+        2,
+        INV_DIM + tracking_dim + mdp.context_dim + goal_dim,
+    )
+    torch.testing.assert_close(features[:, INV_DIM : INV_DIM + 29], torch.zeros(2, 29))
+    torch.testing.assert_close(
+        features[:, INV_DIM + 29 : INV_DIM + 29 + body_dim + 3],
+        torch.zeros(2, body_dim + 3),
+        atol=1e-6,
+        rtol=0.0,
+    )
+    torch.testing.assert_close(features[:, -goal_dim:], mdp.goal(state, aux))
+
+
+def test_mdp_rejects_invalid_observation_mode(library) -> None:
+    kin, motion, mdp = library
+    with pytest.raises(ValueError, match="observation_mode"):
+        MDP(kin, motion, mdp.default_q, _codec(), observation_mode="unknown")
+
+
+def test_mdp_rejects_invalid_critic_feature_mode(library) -> None:
+    kin, motion, mdp = library
+    with pytest.raises(ValueError, match="critic_feature_mode"):
+        MDP(kin, motion, mdp.default_q, _codec(), critic_feature_mode="unknown")
 
 
 def test_mdp_rejects_batched_default_joint_positions(library) -> None:
