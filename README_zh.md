@@ -275,6 +275,8 @@ algo.pi_opt=muon algo.wm_opt=muon
 
 Muon 使用 `match_rms_adamw` 缩放，因此沿用现有 `algo.lr` 和余弦学习率调度。两个选项也可以单独启用。
 
+G1 critic 默认使用不变量状态、dense goal 与上下文特征。设置 `env.commands.motion.critic_feature_mode=tracking` 可增加关节、body、root 与相对旋转跟踪误差，同时保留 dense goal。该特权训练输入不改变策略观测、奖励或评估。另一个独立开关 `env.commands.motion.observation_mode=tracking` 选择包含关节偏置和根节点相对旋转的 99 维参考跟踪策略观测；默认 `proprio` 模式保持 93 维观测。run contract 会将所选模式带入 checkpoint 重建与评估。
+
 ## 评估
 
 评估从每段动作的首帧开始，关闭观测/动作噪声，并跑完整个 clip。已结束的环境会被回收给待评估动作；调度器优先启动较长 clip，避免固定 batch 出现长空闲尾巴。独立评估器默认最多使用 16,384 个并行环境，可用 `unisupermimic-eval --num_envs N` 适配较小 GPU。严格 sim2sim 校验会在环境构造前检查策略 I/O、网络形状、运动库和 MJCF 身份。

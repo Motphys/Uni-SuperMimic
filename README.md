@@ -281,6 +281,8 @@ algo.pi_opt=muon algo.wm_opt=muon
 
 Muon uses `match_rms_adamw` scaling, so the existing `algo.lr` and cosine schedule are reused. The two options can also be enabled independently.
 
+The G1 critic uses invariant-state, dense-goal and context features by default. Set `env.commands.motion.critic_feature_mode=tracking` to add joint, body, root and relative-rotation tracking errors while retaining the dense goal. This privileged training input does not change policy observations, rewards or evaluation. Independently, `env.commands.motion.observation_mode=tracking` selects the 99-channel reference-tracking policy observation with joint offsets and relative root rotation; the default `proprio` mode keeps the 93-channel observation. The run contract carries the selected mode into checkpoint reconstruction and evaluation.
+
 ## Evaluation
 
 Evaluation starts every motion from its first frame, disables observation and action noise, and runs the complete clip. Finished environments are recycled for pending clips, with longer clips scheduled first to avoid a long idle batch tail. The standalone evaluator uses at most 16,384 parallel environments by default; use `unisupermimic-eval --num_envs N` to fit a smaller GPU. Strict sim2sim validation checks policy I/O, network shape, motion library, and MJCF identity before environment construction.

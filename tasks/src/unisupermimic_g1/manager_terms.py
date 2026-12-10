@@ -295,6 +295,8 @@ class SuperMimicCommandCfg(CommandTermCfg):
     goal_frames: int = 1
     history_length: int = 10
     wm_structured: bool = False
+    critic_feature_mode: str = "goal"
+    observation_mode: str = "proprio"
     context_dim: int = XI_DIM
     w_amp: float = 0.0
     amp_tol: float = 0.02
@@ -351,6 +353,8 @@ class SuperMimicCommand(CommandTerm):
             ),
             goal_frames=cfg.goal_frames,
             history_length=cfg.history_length,
+            critic_feature_mode=cfg.critic_feature_mode,
+            observation_mode=cfg.observation_mode,
         )
         self.codec = self.mdp.codec
         self.gamma = float(cfg.gamma)
@@ -489,6 +493,14 @@ class SuperMimicCommand(CommandTerm):
             raise ValueError("SuperMimicCommandCfg history_length must be positive")
         if not isinstance(cfg.wm_structured, bool):
             raise TypeError("SuperMimicCommandCfg wm_structured must be bool")
+        if cfg.critic_feature_mode not in ("goal", "tracking"):
+            raise ValueError(
+                "SuperMimicCommandCfg critic_feature_mode must be 'goal' or 'tracking'"
+            )
+        if cfg.observation_mode not in ("proprio", "tracking"):
+            raise ValueError(
+                "SuperMimicCommandCfg observation_mode must be 'proprio' or 'tracking'"
+            )
         if cfg.context_dim != XI_DIM:
             raise ValueError(f"SuperMimic requires context_dim={XI_DIM}")
 

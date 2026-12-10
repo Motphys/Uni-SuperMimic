@@ -30,6 +30,8 @@ SUPERMIMIC_DENYLIST = [
     "env.commands.motion.goal_frames",
     "env.commands.motion.history_length",
     "env.commands.motion.wm_structured",
+    "env.commands.motion.critic_feature_mode",
+    "env.commands.motion.observation_mode",
     "env.commands.motion.context_dim",
     "env.commands.motion.motion_files",
     "env.commands.motion.mjcf_path",
@@ -49,6 +51,10 @@ LEGACY_FIELDS = {
     "algo.wm_structured": "env.commands.motion.wm_structured",
     "algo.test_hidden_dims": None,
 }
+DEFAULT_FIELDS = {
+    "env.commands.motion.critic_feature_mode": "goal",
+    "env.commands.motion.observation_mode": "proprio",
+}
 
 # What an evaluation rebuilds from a run's snapshot: the motion library, the task
 # settings the policy was trained against, and the learner settings that size the
@@ -58,6 +64,8 @@ RESTORE_FIELDS = (
     "env.commands.motion.goal_frames",
     "env.commands.motion.history_length",
     "env.commands.motion.wm_structured",
+    "env.commands.motion.critic_feature_mode",
+    "env.commands.motion.observation_mode",
     *(f"algo.{name}" for name in SuperMimicConfig.shape_fields()),
     "algo.policy_type",
     *(f"algo.{name}" for name in architecture_algo_fields()),
@@ -107,6 +115,8 @@ def translate_legacy_fields(snapshot: Mapping[str, Any]) -> dict[str, Any]:
         target = LEGACY_FIELDS.get(path)
         if target is not None:
             translated.setdefault(target, value)
+    for path, value in DEFAULT_FIELDS.items():
+        translated.setdefault(path, value)
     return translated
 
 
@@ -282,6 +292,7 @@ def resolve_sim2sim_config(
 
 
 __all__ = [
+    "DEFAULT_FIELDS",
     "DENYLIST",
     "ENV_STRUCTURAL_DENYLIST",
     "LEGACY_FIELDS",
