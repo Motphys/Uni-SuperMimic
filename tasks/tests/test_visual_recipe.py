@@ -25,6 +25,8 @@ def test_visual_recipe_reference_contract(
     assert cfg.training.sim_backend == "mjwarp"
     assert cfg.algo.policy_type == "visual"
     assert cfg.algo.iterations == iterations
+    assert cfg.algo.collect_once_per_iteration is True
+    assert cfg.algo.collect_graph is True
     assert cfg.algo.ckpt_every == checkpoint_every
     assert cfg.algo.num_envs == 4096
     assert cfg.algo.wm_batches == 10

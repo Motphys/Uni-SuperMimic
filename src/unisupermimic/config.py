@@ -19,6 +19,9 @@ class SuperMimicConfig:
 
     buffer_steps: int = 1000
     utd: float = 0.4
+    # Collect once per iteration and apply ``utd`` updates on average, rather than
+    # collecting ``1 / utd`` steps before every update. The first iteration trains.
+    collect_once_per_iteration: bool = False
     horizon: int = 32
     # Recompute each imagined step during backward instead of retaining its activations.
     # This is a memory/performance switch only; the gradient operations are unchanged.

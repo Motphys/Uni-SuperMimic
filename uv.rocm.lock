@@ -2296,7 +2296,7 @@ ray = [
 [[package]]
 name = "uniray"
 version = "0.3.0"
-source = { git = "https://github.com/unilabsim/uniray.git?rev=f7463418df7315439e9de5fe86d80a37838e2068#f7463418df7315439e9de5fe86d80a37838e2068" }
+source = { git = "https://github.com/unilabsim/uniray.git?rev=e5afe7c5d1e5ab242e9d5100360e0bafe47032ea#e5afe7c5d1e5ab242e9d5100360e0bafe47032ea" }
 dependencies = [
     { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
     { name = "numpy", version = "2.5.4", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
@@ -2311,7 +2311,7 @@ warp = [
 [[package]]
 name = "unisim-core"
 version = "2.11.1"
-source = { git = "https://github.com/unilabsim/uniray.git?subdirectory=third_party%2Funisim&rev=f7463418df7315439e9de5fe86d80a37838e2068#f7463418df7315439e9de5fe86d80a37838e2068" }
+source = { git = "https://github.com/unilabsim/uniray.git?subdirectory=third_party%2Funisim&rev=e5afe7c5d1e5ab242e9d5100360e0bafe47032ea#e5afe7c5d1e5ab242e9d5100360e0bafe47032ea" }
 dependencies = [
     { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
     { name = "numpy", version = "2.5.4", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
@@ -2401,7 +2401,7 @@ requires-dist = [
     { name = "pillow", specifier = ">=10" },
     { name = "unilab", extras = ["mjwarp", "ray"], marker = "extra == 'mjwarp'", specifier = "==1.7.0" },
     { name = "unilab", extras = ["mujoco", "motrix"], specifier = "==1.7.0" },
-    { name = "uniray", extras = ["warp"], marker = "extra == 'mjwarp'", git = "https://github.com/unilabsim/uniray.git?rev=f7463418df7315439e9de5fe86d80a37838e2068" },
+    { name = "uniray", extras = ["warp"], marker = "extra == 'mjwarp'", git = "https://github.com/unilabsim/uniray.git?rev=e5afe7c5d1e5ab242e9d5100360e0bafe47032ea" },
     { name = "unisim-core", marker = "extra == 'mjwarp'", specifier = "~=2.11.0" },
     { name = "unisupermimic", extras = ["tensorboard"], editable = "." },
 ]

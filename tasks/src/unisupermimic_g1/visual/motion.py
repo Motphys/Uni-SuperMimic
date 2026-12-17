@@ -79,6 +79,27 @@ class VisualMotionLib(MotionLib):
         self.variants = torch.tensor(variants, dtype=torch.long, device=self.device)
         self.num_variants = len(variants)
         self.terrain_table = self._terrain.flatten(0, 1)
+        self._body_cache = self._precompute_body_state()
+
+    @torch.no_grad()
+    def _precompute_body_state(
+        self,
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+        chunks = []
+        for start in range(0, self.num_frames, 4096):
+            frames = torch.arange(start, min(start + 4096, self.num_frames), device=self.device)
+            chunks.append(self.kin.forward(*self.ref_state(frames)))
+        body_pos, body_quat, body_lin_vel, body_ang_vel = (
+            torch.cat(parts, dim=0) for parts in zip(*chunks, strict=True)
+        )
+        return body_pos, body_quat, body_lin_vel, body_ang_vel
+
+    def body_state(
+        self, frames: torch.Tensor
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+        """Gather the reference tracked-body state cached during initialization."""
+        body_pos, body_quat, body_lin_vel, body_ang_vel = self._body_cache
+        return body_pos[frames], body_quat[frames], body_lin_vel[frames], body_ang_vel[frames]
 
     def _build_indices(self) -> None:
         super()._build_indices()

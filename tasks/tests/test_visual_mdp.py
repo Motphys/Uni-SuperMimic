@@ -11,6 +11,7 @@ from unilab.base.reset_selection import ResetSelection
 from unisupermimic.contracts import TRANSITION_KEY
 from unisupermimic.contracts.codec import FloatingBaseCodec, FloatingBaseState
 from unisupermimic_g1.env import SuperMimicManagerBasedRlEnv
+from unisupermimic_g1.manager_terms import SuperMimicCommand
 from unisupermimic_g1.mdp import NUM_J
 from unisupermimic_g1.robot import G1_JOINT_NAMES, action_scale
 from unisupermimic_g1.visual.env import VisualManagerBasedRlEnv
@@ -18,6 +19,8 @@ from unisupermimic_g1.visual.manager_terms import VisualCommand, visual_action_t
 from unisupermimic_g1.visual.mdp import (
     DEPTH_DIM,
     PACKED_GOAL_DIM,
+    SENSOR_HISTORY_LENGTH,
+    SENSOR_POSE_DIM,
     TERRAIN_PROBE_DIM,
     VISION_GOAL_DIM,
     VisualMDP,
@@ -195,6 +198,40 @@ def test_wm_and_critic_append_probes_and_motion_goal() -> None:
     )
     assert torch.equal(critic[:, -TERRAIN_PROBE_DIM:], wm[:, -TERRAIN_PROBE_DIM:])
     assert torch.equal(critic[:, 71 : 71 + GOAL_DIM], mdp._motion_goal(state, aux["f"]))
+
+
+def test_real_observation_bias_supports_batched_replay_history() -> None:
+    mdp, _ = _mdp()
+    state = _state(2)
+    history_state = tuple(
+        value.unsqueeze(1).expand(-1, 10, *([-1] * (value.ndim - 1))) for value in state
+    )
+    context = torch.zeros(2, 10, 33)
+    context[..., 1:30] = 0.01
+    aux = {
+        name: value.unsqueeze(1).expand(-1, 10, *([-1] * (value.ndim - 1)))
+        for name, value in _aux(torch.tensor([1, 2])).items()
+    }
+
+    previous = torch.zeros(2, 10, NUM_J)
+    observed = mdp.real_observation(history_state, previous, context, aux)
+
+    expected = mdp.observe(history_state, previous, context, aux).clone()
+    expected[..., 6:35] += 0.01
+    torch.testing.assert_close(observed, expected)
+
+
+def test_wm_window_recomputes_its_own_motion_goal_after_actor_goal() -> None:
+    mdp, _ = _mdp()
+    mdp.goal(_state(4), _aux(torch.tensor([10, 11, 12, 13])))
+    state = _state(2)
+    aux = _aux(torch.tensor([20, 21]))
+    context = torch.ones(2, 33)
+
+    mdp.wm_features(state, torch.zeros(2, NUM_J), context, aux)
+
+    expected = mdp._motion_goal(state, aux["f"])
+    torch.testing.assert_close(mdp.last_critic_features[:, 71 : 71 + GOAL_DIM], expected)
 
 
 def test_termination_adds_strict_three_dimensional_distance() -> None:
@@ -412,6 +449,27 @@ def test_imagination_allows_clip_tails_and_holds_the_inclusive_clip_end() -> Non
     assert advanced["f"].tolist() == [63, 63]
     repeated = mdp.advance_aux(advanced, next_state=landing, action=action)
     assert repeated["f"].tolist() == [63, 63]
+
+
+def test_command_update_clamps_to_pre_increment_clip_at_library_end(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    command = VisualCommand.__new__(VisualCommand)
+    command.eval_mode = True
+    command.f = torch.tensor([3, 7])
+    command.motion = SimpleNamespace(
+        clip_id=torch.tensor([0, 0, 0, 0, 1, 1, 1, 1]),
+        clip_end=torch.tensor([3, 7]),
+    )
+    state = _state(2, x=9.0)
+    command.state = lambda: state
+    command.sensor_pose = torch.zeros(2, SENSOR_HISTORY_LENGTH, SENSOR_POSE_DIM)
+    monkeypatch.setattr(SuperMimicCommand, "_update_command", lambda self: self.f.add_(1))
+
+    command._update_command()
+
+    assert command.f.tolist() == [3, 7]
+    assert command.sensor_pose[:, -1, 0].tolist() == [9.0, 9.0]
 
 
 def test_soft_termination_is_sigmoid_of_the_largest_normalized_error() -> None:

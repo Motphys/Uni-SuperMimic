@@ -448,10 +448,14 @@ class DepthCamera(nn.Module):
         body_quat: torch.Tensor,
         boxes: torch.Tensor,
         episode_noise: torch.Tensor | None = None,
+        update_geometry: bool = True,
     ) -> torch.Tensor:
         """Image directly imagined ``(B,N,3)/(B,N,4)`` wxyz body poses without gradients."""
         return self.trace(
-            PoseTensorView(self.body_names, body_pos, body_quat), boxes, episode_noise
+            PoseTensorView(self.body_names, body_pos, body_quat),
+            boxes,
+            episode_noise,
+            update_geometry=update_geometry,
         )
 
     @torch.no_grad()
@@ -460,6 +464,7 @@ class DepthCamera(nn.Module):
         pose: PoseTensorView,
         boxes: torch.Tensor,
         episode_noise: torch.Tensor | None = None,
+        update_geometry: bool = True,
     ) -> torch.Tensor:
         """Trace a public pose view and return flattened normalized optical-z depth."""
         if self._closed or self._caster is None:
@@ -480,7 +485,8 @@ class DepthCamera(nn.Module):
         origin = pose.pos_w[:, self._camera_index] + matvec(rotation, mount_pos)
         self._ray_origins.copy_(origin.unsqueeze(1))
         self._ray_directions.copy_(matvec(rotation.unsqueeze(1), rays))
-        self._write_geometry(boxes)
+        if update_geometry:
+            self._write_geometry(boxes)
         self._caster.update_pose_tensor(pose)
         result = self._caster.trace_tensor(
             self._ray_origins,

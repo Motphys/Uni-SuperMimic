@@ -86,7 +86,9 @@ def load_policy(
     return cast(nn.Module, policy)
 
 
-def check_task_contract(env: SuperMimicManagerBasedRlEnv, checkpoint: dict) -> None:
+def check_task_contract(
+    env: SuperMimicManagerBasedRlEnv, checkpoint: dict, actor: nn.Module | None = None
+) -> None:
     """Fail closed when a format-2 checkpoint was trained on another task contract.
 
     The codec flag, the goal window or the history length change what the saved
@@ -97,7 +99,7 @@ def check_task_contract(env: SuperMimicManagerBasedRlEnv, checkpoint: dict) -> N
     if checkpoint.get("format") != CHECKPOINT_FORMAT:
         return
     mdp = cast(MDP, env.supermimic_mdp)
-    mismatches = spec_mismatches(dict(checkpoint["task"]), task_spec(mdp))
+    mismatches = spec_mismatches(dict(checkpoint["task"]), task_spec(mdp, actor=actor))
     if mismatches:
         raise ValueError(
             "the checkpoint was trained on another task contract; evaluate it with the "

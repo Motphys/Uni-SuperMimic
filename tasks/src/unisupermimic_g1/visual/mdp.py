@@ -40,6 +40,7 @@ class DepthSensor(Protocol):
         joint_pos: torch.Tensor,
         terrain_ids: torch.Tensor,
         episode_noise: torch.Tensor,
+        update_geometry: bool = True,
     ) -> torch.Tensor: ...
 
 
@@ -101,6 +102,7 @@ class UniRayDepthAdapter(DepthSensor):
         self.motion = motion
         self.camera_factory = camera_factory
         self._cameras: dict[int, DepthSensor] = {}
+        self._terrain_versions: dict[int, tuple[int, int]] = {}
 
     def __call__(
         self,
@@ -108,6 +110,7 @@ class UniRayDepthAdapter(DepthSensor):
         joint_pos: torch.Tensor,
         terrain_ids: torch.Tensor,
         episode_noise: torch.Tensor,
+        update_geometry: bool = True,
     ) -> torch.Tensor:
         boxes = self.motion.terrain_table[terrain_ids]
         batch_size = boxes.shape[0]
@@ -116,7 +119,10 @@ class UniRayDepthAdapter(DepthSensor):
             camera = self.camera_factory(boxes, self.body_pose.body_names)
             self._cameras[batch_size] = camera
         body_pos, body_quat = self.body_pose(aux_state, joint_pos)
-        return camera(body_pos, body_quat, boxes, episode_noise)
+        version = (id(terrain_ids), terrain_ids._version)
+        geometry_changed = update_geometry and self._terrain_versions.get(batch_size) != version
+        self._terrain_versions[batch_size] = version
+        return camera(body_pos, body_quat, boxes, episode_noise, update_geometry=geometry_changed)
 
     def rebind(
         self,
@@ -135,6 +141,7 @@ class UniRayDepthAdapter(DepthSensor):
             if close is not None:
                 close()
         self._cameras.clear()
+        self._terrain_versions.clear()
 
 
 class AllBodyTerrainProbe(Protocol):
@@ -213,6 +220,9 @@ class VisualMDP(MDP):
     """G1 SuperMimic heads extended with delayed depth and box-terrain features."""
 
     aux_advance_reads_step = True
+    reward_per_step = True
+    critic_features_per_step = True
+    wm_normalize_state_action_only = True
     goal_dim = PACKED_GOAL_DIM
     motion: VisualMotionLib
     STEP_PATH_FUNCTIONS = (
@@ -299,7 +309,7 @@ class VisualMDP(MDP):
             rotation,
             linear_velocity,
             angular_velocity,
-            joint_pos + context[:, 1:30],
+            joint_pos + context[..., 1:30],
             joint_vel,
         )
         return self.observe(biased, previous_action, context, aux)
@@ -360,7 +370,8 @@ class VisualMDP(MDP):
         contiguous vision slot after ``round(batch * motion_share)`` and is zero
         on motion rows; the direction command always comes from the current frame.
         """
-        return torch.cat((self._motion_goal(state, aux["f"]), self._vision_goal(state, aux)), -1)
+        motion_goal = self._motion_goal(state, aux["f"])
+        return torch.cat((motion_goal, self._vision_goal(state, aux)), -1)
 
     def _probes(self, state: FloatingBaseState, aux: dict[str, torch.Tensor]) -> torch.Tensor:
         pose = state_sensor_pose(state)
@@ -378,13 +389,28 @@ class VisualMDP(MDP):
     ) -> torch.Tensor:
         """Use the bias-free processed action and append differentiable terrain probes."""
         processed_action = self.default_q + self.action_scale * action
-        return torch.cat(
+        probes = self._probes(state, aux)
+        self._last_critic_features = torch.cat(
             (
-                super().wm_features(state, processed_action, normalized_context, aux),
-                self._probes(state, aux),
+                invariant_features(state),
+                self._motion_goal(state, aux["f"]),
+                cast(torch.Tensor, normalized_context),
+                probes,
             ),
             -1,
         )
+        return torch.cat(
+            (
+                super().wm_features(state, processed_action, normalized_context, aux),
+                probes,
+            ),
+            -1,
+        )
+
+    @property
+    def last_critic_features(self) -> torch.Tensor:
+        """Return the critic input already computed by the latest world-model step."""
+        return self._last_critic_features
 
     def critic_features(
         self,

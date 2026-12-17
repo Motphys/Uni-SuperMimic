@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any
 
 import torch
+from omegaconf import OmegaConf
 
 from unisupermimic.contracts import STATE_KEY, TRANSITION_KEY
 from unisupermimic.contracts.geometry import matmul, matvec, yaw_mat
@@ -365,11 +366,11 @@ def _make_runner(
 ) -> VisionActorRunner:
     from unisupermimic_g1.evaluate import check_task_contract, load_policy
 
-    check_task_contract(env, checkpoint)
     mdp = env.supermimic_mdp
     if tuple(mdp.depth_lag) != (3, 4) or float(mdp.motion_share) != 0.0:
         raise ValueError("vision evaluation requires depth_lag=(3, 4) and motion_share=0")
     policy = load_policy(env, checkpoint, policy_device)
+    check_task_contract(env, checkpoint, policy)
     if not hasattr(policy, "set_slot_mix"):
         raise TypeError("SuperVisualMimic evaluation requires the visual dual-encoder actor")
     getattr(policy, "set_slot_mix")({"vision": 1.0})
@@ -651,6 +652,7 @@ def make_eval_env(
     cfg.env.commands.motion.motion_share = 0.0
     cfg.env.commands.motion.depth_noise = True
     cfg.env.commands.motion.depth_lag = [3, 4]
+    OmegaConf.set_struct(cfg, False)
     cfg.env.terminations.pop("hard", None)
     cfg.env.terminations.pop("timeout", None)
     cfg.env.terminations.clip_end.func = "unisupermimic_g1.visual.evaluate.full_clip_end"

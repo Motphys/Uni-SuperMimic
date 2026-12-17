@@ -374,8 +374,9 @@ class VisualCommand(SuperMimicCommand):
             carrier.copy_(torch.where(mask, live, carrier))
 
     def _update_command(self) -> None:
+        clips = self.motion.clip_id[self.f]
         if not self.eval_mode:
-            clip_end = self.f + 1 >= self.motion.clip_end[self.motion.clip_id[self.f]]
+            clip_end = self.f + 1 >= self.motion.clip_end[clips]
             timed_out = self._env.termination_manager.time_outs & ~clip_end  # pyright: ignore[reportAttributeAccessIssue]
             self._return_sampler.update(
                 self.f,
@@ -385,6 +386,7 @@ class VisualCommand(SuperMimicCommand):
                 timed_out,
             )
         super()._update_command()
+        self.f.copy_(torch.minimum(self.f, self.motion.clip_end[clips]))
         history = torch.cat(
             (self.sensor_pose[:, 1:], state_sensor_pose(self.state()).unsqueeze(1)), dim=1
         )

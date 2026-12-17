@@ -263,6 +263,16 @@ class MdpBase:
         del previous_action, context, aux
         return self.codec.features(state)
 
+    def real_observation(
+        self,
+        state: Any,
+        previous_action: torch.Tensor | None,
+        context: Any,
+        aux: Aux,
+    ) -> torch.Tensor:
+        """Observe a real state; tasks may add sensor effects absent from imagination."""
+        return self.observe(state, previous_action, context, aux)
+
     def add_noise(self, obs: torch.Tensor) -> torch.Tensor:
         """No sensor noise."""
         return obs

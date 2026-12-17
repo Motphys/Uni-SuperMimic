@@ -12,6 +12,7 @@ from unisupermimic import RunConfig, SuperMimicConfig
 DEFAULTS = {
     "buffer_steps": 1000,
     "utd": 0.4,
+    "collect_once_per_iteration": False,
     "horizon": 32,
     "imag_checkpoint": False,
     "z_dim": 32,

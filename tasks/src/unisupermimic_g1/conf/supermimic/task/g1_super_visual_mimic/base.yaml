@@ -140,11 +140,9 @@ env:
     future:
       enable_corruption: false
       terms:
-        goal:
-          func: unisupermimic_g1.visual.manager_terms.visual_goal
-          params:
-            command_name: motion
-            num_frames: ${env.commands.motion.goal_frames}
+        obs:
+          func: unisupermimic_g1.visual.manager_terms.visual_obs
+          params: {command_name: motion}
   actions:
     joint_pos:
       _target_: unisupermimic_g1.visual.manager_terms.VisualActionCfg
@@ -160,7 +158,7 @@ env:
       box_pool_size: 16
       motion_share: 0.5
       eval_mode: false
-      compile: false
+      compile: true
       gamma: 0.99
       src_fps: 50.0
       reset_noise: true

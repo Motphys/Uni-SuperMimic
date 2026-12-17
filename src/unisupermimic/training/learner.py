@@ -441,6 +441,7 @@ class SuperMimicLearner:
         # Whether the task's ``advance_aux`` reads the imagined step, and the
         # learner's own episode clock (``None`` while the environment publishes one).
         self._aux_step = bool(getattr(self.mdp, "aux_advance_reads_step", False))
+        self._reward_per_step = bool(getattr(self.mdp, "reward_per_step", False))
         self._ep_step: torch.Tensor | None = None
         self._transition_checked = False
 
@@ -456,6 +457,9 @@ class SuperMimicLearner:
             no_sync=config.no_sync,
             feature_head=partial(mdp_wm_features, self.mdp),
             input_dim=self._wm_input_dim(initial_info),
+            normalize_state_action_only=bool(
+                getattr(self.mdp, "wm_normalize_state_action_only", False)
+            ),
         ).to(self.device)
         self._wm_train = nn.ModuleDict(
             {"world_model": self.wm, **dict(self._learned_modules.items())}
@@ -487,6 +491,7 @@ class SuperMimicLearner:
         self._update_actor_normalizers = getattr(self.actor, "update_normalizers", None)
         self._actor_auxiliary_loss = getattr(self.actor, "auxiliary_loss", None)
         self._actor_auxiliary_stats = getattr(self.actor, "auxiliary_stats", None)
+        self._real_observation = getattr(self.mdp, "real_observation", self.mdp.observe)
         self.critic = Critic(
             self._critic_input_dim(),
             config.critic_hidden,
@@ -971,7 +976,9 @@ class SuperMimicLearner:
         """
         state = self.codec.unflatten(info["s"])
         aux = _aux_of(info, self._aux_names)
-        obs = self.mdp.add_noise(self.mdp.observe(state, info.get("a_prev"), info.get("xi"), aux))
+        obs = self.mdp.add_noise(
+            self._real_observation(state, info.get("a_prev"), info.get("xi"), aux)
+        )
         fresh = info["ep_step"] == 0 if self._env_ep_step else self._ep_step == 0
         self.history.push_(obs, fresh)
         goal = self.mdp.goal(state, aux)
@@ -1033,7 +1040,7 @@ class SuperMimicLearner:
         next_state = self.codec.unflatten(transition["s1"])
         context = self.mdp.normalize_context(transition["xi"]) if self._has_context else None
         aux = _aux_of(transition, self._aux_names)
-        self.wm.in_norm.update(self.wm.inputs(initial, transition["a"], context, aux))
+        self.wm.update_input_normalizer(self.wm.inputs(initial, transition["a"], context, aux))
         if getattr(self.codec, "running_output_norm", True):
             self.wm.out_norm.update(self.codec.targets(initial, next_state))
             self.wm.inc_norm.update(self.codec.increments(initial, next_state))
@@ -1285,7 +1292,7 @@ class SuperMimicLearner:
         uses_previous = self.mdp.uses_previous_action
         aux: Aux = _aux_of(start, self._aux_names)
         with torch.no_grad():
-            obs_hist = self.mdp.observe(
+            obs_hist = self._real_observation(
                 self.codec.unflatten(history["s"]),
                 history.get("a_prev"),
                 history.get("xi"),
@@ -1296,8 +1303,13 @@ class SuperMimicLearner:
         batch_size = self.config.pi_batch
         goal = self.mdp.goal(state, aux)
         initial_state = state
+        reuse_critic = getattr(self.mdp, "critic_features_per_step", False)
+        critic_inputs = (
+            [self._critic_input_fn(state, aux, normalized_context)] if reuse_critic else []
+        )
         states, actions, previous_actions, all_aux = [], [], [], []
         auxiliary_losses = []
+        step_rewards, step_dones = [], []
         for _ in range(self.config.horizon):
             if uses_previous:
                 previous_actions.append(previous_action)
@@ -1329,28 +1341,47 @@ class SuperMimicLearner:
             states.append(state)
             actions.append(previous_action)
             all_aux.append(aux)
+            if reuse_critic:
+                critic_inputs.append(getattr(self.mdp, "last_critic_features"))
+            if self._reward_per_step:
+                reward, done = self._reward_term_fn(
+                    state,
+                    aux,
+                    cast(torch.Tensor, previous_action),
+                    cast(torch.Tensor, previous_actions[-1]) if uses_previous else None,
+                )
+                step_rewards.append(reward)
+                step_dones.append(done)
 
         def flatten(parts: list[torch.Tensor]) -> torch.Tensor:
             """Stack the horizon's tensors and flatten them into one batch."""
             return torch.stack(parts).flatten(0, 1)
 
-        all_states = state_stack(states)
-        flat_aux = {
-            name: flatten([step_aux[name] for step_aux in all_aux]) for name in self._aux_names
-        }
-        rewards, dones = self._batched_reward_term(
-            all_states,
-            flat_aux,
-            flatten(cast(list[torch.Tensor], actions)),
-            flatten(cast(list[torch.Tensor], previous_actions)) if uses_previous else None,
-        )
-        rewards = rewards.view(self.config.horizon, batch_size)
-        dones = dones.view(self.config.horizon, batch_size)
+        if self._reward_per_step:
+            rewards, dones = torch.stack(step_rewards), torch.stack(step_dones)
+        else:
+            all_states = state_stack(states)
+            flat_aux = {
+                name: flatten([step_aux[name] for step_aux in all_aux]) for name in self._aux_names
+            }
+            rewards, dones = self._batched_reward_term(
+                all_states,
+                flat_aux,
+                flatten(cast(list[torch.Tensor], actions)),
+                flatten(cast(list[torch.Tensor], previous_actions)) if uses_previous else None,
+            )
+            rewards = rewards.view(self.config.horizon, batch_size)
+            dones = dones.view(self.config.horizon, batch_size)
         detached_rewards, detached_dones = rewards.detach(), dones.detach()
+        self._critic_step_inputs = critic_inputs if reuse_critic else None
         bootstrap = (
             None
             if self.config.no_critic
-            else self.critic(self._critic_input_fn(state, aux, normalized_context))
+            else self.critic(
+                critic_inputs[-1]
+                if reuse_critic
+                else self._critic_input_fn(state, aux, normalized_context)
+            )
         )
         objective, survival, reward_sum = survival_weighted_objective(
             rewards,
@@ -1495,27 +1526,33 @@ class SuperMimicLearner:
         value_loss = torch.zeros((), device=self.device)
         if not self.config.no_critic:
             with torch.no_grad():
-                critic_states = state_rollout(initial_state, states)
-                # Time-major like ``critic_states``: the start, then every imagined
-                # step, each over the batch. Only those two axes are flattened, so an
-                # auxiliary tensor keeps its per-state shape beside its state's row.
-                critic_aux = {
-                    name: torch.cat(
-                        (start[name].unsqueeze(0), torch.stack([step[name] for step in all_aux])),
-                        0,
-                    ).flatten(0, 1)
-                    for name in self._aux_names
-                }
-                critic_context = (
-                    None
-                    if normalized_context is None
-                    else normalized_context.unsqueeze(0)
-                    .expand(self.config.horizon + 1, -1, -1)
-                    .flatten(0, 1)
-                )
-                critic_input = self._batched_critic_input(
-                    critic_states, critic_aux, critic_context
-                ).view(self.config.horizon + 1, batch_size, -1)
+                if self._critic_step_inputs is not None:
+                    critic_input = torch.stack(self._critic_step_inputs)
+                else:
+                    critic_states = state_rollout(initial_state, states)
+                    # Time-major like ``critic_states``: the start, then every imagined
+                    # step, each over the batch. Only those two axes are flattened, so an
+                    # auxiliary tensor keeps its per-state shape beside its state's row.
+                    critic_aux = {
+                        name: torch.cat(
+                            (
+                                start[name].unsqueeze(0),
+                                torch.stack([step[name] for step in all_aux]),
+                            ),
+                            0,
+                        ).flatten(0, 1)
+                        for name in self._aux_names
+                    }
+                    critic_context = (
+                        None
+                        if normalized_context is None
+                        else normalized_context.unsqueeze(0)
+                        .expand(self.config.horizon + 1, -1, -1)
+                        .flatten(0, 1)
+                    )
+                    critic_input = self._batched_critic_input(
+                        critic_states, critic_aux, critic_context
+                    ).view(self.config.horizon + 1, batch_size, -1)
             self.critic.update_normalizer(critic_input)
             with torch.no_grad():
                 values = self.critic(critic_input) * self._v_std + self._v_mean
@@ -2382,6 +2419,12 @@ class SuperMimicLearner:
                     )
                 )
 
+            update_accumulator = 1.0
+            if config.collect_once_per_iteration:
+                for _ in range(start_iteration):
+                    updates = int(update_accumulator)
+                    update_accumulator += config.utd - updates
+
             pending: _PendingIteration | None = None
             for iteration in range(start_iteration, run.iterations):
                 if config.compile and iteration == start_iteration:
@@ -2396,9 +2439,15 @@ class SuperMimicLearner:
                 iteration_start = time.time()
                 learning_rate = self.lr_at(iteration)
                 self._set_learning_rates(learning_rate)
-                step_accumulator += 1.0 / config.utd
-                collect_steps = int(step_accumulator)
-                step_accumulator -= collect_steps
+                if config.collect_once_per_iteration:
+                    collect_steps = 1
+                    update_count = int(update_accumulator)
+                    update_accumulator += config.utd - update_count
+                else:
+                    step_accumulator += 1.0 / config.utd
+                    collect_steps = int(step_accumulator)
+                    step_accumulator -= collect_steps
+                    update_count = 1
                 stats_mark = len(self.stats["r"])
                 self.collect(collect_steps)
                 train_phase_start = time.time()
@@ -2410,38 +2459,40 @@ class SuperMimicLearner:
                 # staged copies (see ``stage``). A non-finite batch cannot be masked by a
                 # later finite one, because the flags are only ever cleared.
                 wm_finite = torch.ones(2, dtype=torch.bool, device=self.device)
-                for _ in range(config.wm_batches):
+                for _ in range(config.wm_batches * update_count):
                     wm_loss, wm_error = self.wm_update()
                     wm_finite &= torch.isfinite(torch.stack((wm_loss, wm_error)))
-                policy_updated = iteration >= config.wm_only_iterations
+                policy_updated = update_count > 0 and iteration >= config.wm_only_iterations
                 extra_metrics: dict[str, torch.Tensor] = {}
+                zero = torch.zeros((), device=self.device)
+                policy_loss = value_loss = imagined_reward = grad_norm = survival = zero
                 if policy_updated:
-                    (
-                        policy_loss,
-                        value_loss,
-                        imagined_reward,
-                        grad_norm,
-                        survival,
-                    ) = self.policy_update()
-                    if self._actor_auxiliary_stats is not None:
-                        for name, value in self._actor_auxiliary_stats().items():
-                            if name in METRIC_NAMES or name in extra_metrics:
-                                raise ValueError(f"duplicate actor auxiliary metric {name!r}")
-                            if not isinstance(value, torch.Tensor):
-                                raise TypeError(f"actor auxiliary metric {name!r} must be a tensor")
-                            extra_metrics[name] = value.detach().mean()
-                    for update in self._extra_updates:
-                        for name, value in update().items():
-                            if name in METRIC_NAMES or name in extra_metrics:
-                                raise ValueError(f"duplicate extra-update metric {name!r}")
-                            if not isinstance(value, torch.Tensor) or value.ndim != 0:
-                                raise TypeError(
-                                    f"extra-update metric {name!r} must be a scalar tensor"
-                                )
-                            extra_metrics[name] = value
-                else:
-                    zero = torch.zeros((), device=self.device)
-                    policy_loss = value_loss = imagined_reward = grad_norm = survival = zero
+                    for _ in range(update_count):
+                        (
+                            policy_loss,
+                            value_loss,
+                            imagined_reward,
+                            grad_norm,
+                            survival,
+                        ) = self.policy_update()
+                        if self._actor_auxiliary_stats is not None:
+                            for name, value in self._actor_auxiliary_stats().items():
+                                if name in METRIC_NAMES or name in extra_metrics:
+                                    raise ValueError(f"duplicate actor auxiliary metric {name!r}")
+                                if not isinstance(value, torch.Tensor):
+                                    raise TypeError(
+                                        f"actor auxiliary metric {name!r} must be a tensor"
+                                    )
+                                extra_metrics[name] = value.detach().mean()
+                        for update in self._extra_updates:
+                            for name, value in update().items():
+                                if name in METRIC_NAMES or name in extra_metrics:
+                                    raise ValueError(f"duplicate extra-update metric {name!r}")
+                                if not isinstance(value, torch.Tensor) or value.ndim != 0:
+                                    raise TypeError(
+                                        f"extra-update metric {name!r} must be a scalar tensor"
+                                    )
+                                extra_metrics[name] = value
                 self.iteration = iteration + 1
                 # Stage this iteration's host reads right behind its train phase: nothing
                 # else has been issued since, so the copies, and the event after them, only

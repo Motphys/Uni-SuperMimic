@@ -66,6 +66,7 @@ class WorldModel(nn.Module):
         feature_head: Callable[[Any, torch.Tensor, torch.Tensor | None, Aux], torch.Tensor]
         | None = None,
         input_dim: int | None = None,
+        normalize_state_action_only: bool = False,
     ):
         """Build the output MLP, normalizers and optional task-specific input head."""
         super().__init__()
@@ -81,7 +82,10 @@ class WorldModel(nn.Module):
         assert isinstance(output, nn.Linear)
         nn.init.zeros_(output.weight)
         nn.init.zeros_(output.bias)
-        self.in_norm = RunningNorm(self.in_dim, no_sync=no_sync)
+        self._input_norm_dim = (
+            codec.feature_dim + codec.action_dim if normalize_state_action_only else self.in_dim
+        )
+        self.in_norm = RunningNorm(self._input_norm_dim, no_sync=no_sync)
         self.out_norm = RunningNorm(self.out_dim, eps=1e-4, no_sync=no_sync)
         # Plain state-increment statistics remain the error scale even when the
         # network output changes to velocity increments plus position residuals.
@@ -110,6 +114,10 @@ class WorldModel(nn.Module):
             return torch.cat(features_action, -1)
         return torch.cat((*features_action, normalized_context), -1)
 
+    def update_input_normalizer(self, inputs: torch.Tensor) -> None:
+        """Update state/action statistics, leaving preprocessed task features untouched."""
+        self.in_norm.update(inputs[..., : self._input_norm_dim])
+
     def step(
         self,
         state: Any,
@@ -118,11 +126,11 @@ class WorldModel(nn.Module):
         aux: Aux | None = None,
     ) -> Any:
         """Predict one increment for the transition and integrate it with the codec."""
-        prediction = run_mlp(
-            self.net,
-            self.in_norm(self.inputs(state, action, normalized_context, aux)),
-            self.amp_dtype,
-        )
+        inputs = self.inputs(state, action, normalized_context, aux)
+        normalized = self.in_norm(inputs[..., : self._input_norm_dim])
+        if self._input_norm_dim != self.in_dim:
+            normalized = torch.cat((normalized, inputs[..., self._input_norm_dim :]), dim=-1)
+        prediction = run_mlp(self.net, normalized, self.amp_dtype)
         increment = codec_denormalize(
             self.codec, prediction, self.out_norm.mean, self.out_norm.std()
         )

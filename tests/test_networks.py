@@ -104,6 +104,39 @@ def test_world_model_zero_init_step_is_identity() -> None:
     torch.testing.assert_close(error, torch.zeros_like(error), rtol=0, atol=0)
 
 
+def test_world_model_can_leave_preprocessed_task_features_unnormalized() -> None:
+    codec = FloatingBaseCodec(2)
+
+    def features(current, action, context, aux):
+        return torch.cat((codec.features(current), action, context, aux["probes"]), dim=-1)
+
+    model = WorldModel(
+        codec,
+        1,
+        hidden=(4,),
+        feature_head=features,
+        input_dim=codec.feature_dim + 3 + 2,
+        normalize_state_action_only=True,
+    )
+    current = state(3, 2)
+    action = torch.randn(3, 2)
+    context = torch.randn(3, 1)
+    probes = torch.full((3, 2), 7.0)
+    inputs = model.inputs(current, action, context, {"probes": probes})
+    model.update_input_normalizer(inputs)
+    seen = []
+    handle = model.net.register_forward_pre_hook(lambda _, args: seen.append(args[0]))
+
+    model.step(current, action, context, {"probes": probes})
+
+    handle.remove()
+    assert model.in_norm.mean.shape == (codec.feature_dim + codec.action_dim,)
+    torch.testing.assert_close(seen[0][:, -3:], inputs[:, -3:])
+    torch.testing.assert_close(
+        model.in_norm.mean, inputs[:, : codec.feature_dim + codec.action_dim].mean(0)
+    )
+
+
 def test_world_model_integrates_frame_local_increments() -> None:
     model = WorldModel(FloatingBaseCodec(2), 1, hidden=(4,))
     rotation = torch.tensor([[[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]]])
