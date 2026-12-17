@@ -3,6 +3,18 @@
 UniSuperMimic follows [Semantic Versioning](https://semver.org/). Every user-visible change lands under `Unreleased` with an English entry followed by its Chinese translation; release maintainers rename the section at release time.
 UniSuperMimic 遵循[语义化版本](https://semver.org/)。每项用户可见的变更先记录在 `Unreleased` 下（英文在前、中文在后），发版时由维护者改写为版本号。
 
+## Unreleased
+
+### Added / 新增
+
+- Add the SuperVisualMimic G1 application on UniLab's mjwarp backend: Parkour16/PHP5 motion packs, joint motion/depth policies with a shared decoder and latent alignment, terrain-aware world-model features, delayed UniRay depth, and held-out obstacle-crossing evaluation. Custom actors can expose per-row `auxiliary_loss()` and `auxiliary_stats()` hooks without changing existing actor behavior.
+  在 UniLab mjwarp 后端加入 SuperVisualMimic G1 应用：Parkour16/PHP5 运动数据包、共享 decoder 与 latent alignment 的运动/深度联合策略、地形感知世界模型输入、UniRay 延迟深度观测，以及 held-out 障碍穿越评估。自定义 actor 可提供逐行 `auxiliary_loss()` 和 `auxiliary_stats()` hook，既有 actor 行为不变。
+
+### Changed / 变更
+
+- Upgrade the G1 application to UniLab 1.7.0 and the MuJoCo/mjwarp 4.1 runtime line. UniRay 0.3.0 and UniSim 2.11.1 resolve through a pinned public UniRay integration commit, including calibrated-depth BVH reuse and mocap tensor reset support.
+  G1 应用升级到 UniLab 1.7.0 和 MuJoCo/mjwarp 4.1 运行时。UniRay 0.3.0 与 UniSim 2.11.1 通过固定的公开 UniRay 集成提交解析，包含深度渲染 BVH 复用与 mocap tensor reset 支持。
+
 ## 0.2.0 (2026-12-09)
 
 ### Changed / 变更

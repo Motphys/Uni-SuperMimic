@@ -100,7 +100,7 @@ class MDP(MdpBase):
     max_step_reward = MAX_STEP_REWARD
     # Hot per-step functions that ``compile_step_path`` wraps. Listed here so a
     # device copy (``to``) can rebuild the wrappers bound to the copy.
-    STEP_PATH_FUNCTIONS = (
+    STEP_PATH_FUNCTIONS: tuple[str, ...] = (
         "observe",
         "goal",
         "reward",

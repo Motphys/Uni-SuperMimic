@@ -28,6 +28,8 @@ BIN_FRAMES = 50
 
 
 class MotionLib:
+    bin_frames = BIN_FRAMES
+
     def __init__(
         self,
         files: Sequence[str],
@@ -173,19 +175,19 @@ class MotionLib:
     def _build_indices(self) -> None:
         clips = torch.arange(len(self.names), dtype=torch.long, device=self.device)
         self.clip_id = torch.repeat_interleave(clips, self.clip_len)
-        bins_per_clip = (self.clip_len + BIN_FRAMES - 1) // BIN_FRAMES
+        bins_per_clip = (self.clip_len + self.bin_frames - 1) // self.bin_frames
         self.clip_bin_offset = torch.cumsum(bins_per_clip, 0) - bins_per_clip
         self.bin_clip = torch.repeat_interleave(clips, bins_per_clip)
         local_bin = (
             torch.arange(len(self.bin_clip), device=self.device)
             - self.clip_bin_offset[self.bin_clip]
         )
-        self.bin_start = self.clip_start[self.bin_clip] + local_bin * BIN_FRAMES
+        self.bin_start = self.clip_start[self.bin_clip] + local_bin * self.bin_frames
         self.num_bins = len(self.bin_clip)
         frames = torch.arange(self.num_frames, device=self.device)
         self.frame_bin = (
             self.clip_bin_offset[self.clip_id]
-            + (frames - self.clip_start[self.clip_id]) // BIN_FRAMES
+            + (frames - self.clip_start[self.clip_id]) // self.bin_frames
         )
 
     @property

@@ -33,6 +33,10 @@ SUPERMIMIC_DENYLIST = [
     "env.commands.motion.context_dim",
     "env.commands.motion.motion_files",
     "env.commands.motion.mjcf_path",
+    "env.commands.motion.motion_share",
+    "env.commands.motion.box_pool_size",
+    "env.commands.motion.depth_noise",
+    "env.commands.motion.depth_lag",
 ]
 DENYLIST = list(dict.fromkeys([*UPSTREAM_DENYLIST, *SUPERMIMIC_DENYLIST]))
 SNAPSHOT_FIELDS = [*DENYLIST, *WARNING_LIST]
@@ -58,6 +62,10 @@ RESTORE_FIELDS = (
     "env.commands.motion.goal_frames",
     "env.commands.motion.history_length",
     "env.commands.motion.wm_structured",
+    "env.commands.motion.motion_share",
+    "env.commands.motion.box_pool_size",
+    "env.commands.motion.depth_noise",
+    "env.commands.motion.depth_lag",
     *(f"algo.{name}" for name in SuperMimicConfig.shape_fields()),
     "algo.policy_type",
     *(f"algo.{name}" for name in architecture_algo_fields()),

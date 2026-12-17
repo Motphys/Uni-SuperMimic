@@ -49,9 +49,10 @@ class WorldModel(nn.Module):
     """Predict state increments in the layout of ``codec`` and integrate them in fp32.
 
     The input is ``codec.features(state) || action || normalized context``; the
-    output layer is zero-initialized, denormalized by ``out_norm`` and handed to
-    ``codec.integrate``. Whether the output is a plain increment or a structured
-    (semi-implicit) target is the codec's decision.
+    output layer is zero-initialized, transformed by the codec (scale-plus-mean
+    from ``out_norm`` by default) and handed to ``codec.integrate``. Whether the
+    output is a plain increment, a structured target or a raw velocity delta is
+    the codec's decision.
     """
 
     def __init__(

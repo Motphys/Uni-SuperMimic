@@ -58,6 +58,7 @@ default-groups = ["dev", "app"]
 
 [tool.uv.sources]
 unisupermimic-g1 = { workspace = true }
+uniray = { git = "https://github.com/unilabsim/uniray.git", rev = "f7463418df7315439e9de5fe86d80a37838e2068" }
 
 [tool.uv.workspace]
 members = ["tasks"]

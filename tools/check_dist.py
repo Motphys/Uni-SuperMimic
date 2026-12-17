@@ -17,9 +17,15 @@ CORE_REQUIRED = {
 G1_REQUIRED = {
     "unisupermimic_g1/asset_paths.py",
     "unisupermimic_g1/assets/robots/g1/scene_supermimic.xml",
+    "unisupermimic_g1/assets/robots/g1/scene_supervisualmimic.xml",
     "unisupermimic_g1/assets/robots/g1/supermimic.xml",
+    "unisupermimic_g1/assets/robots/g1/supervisualmimic.xml",
     "unisupermimic_g1/conf/supermimic/config.yaml",
     "unisupermimic_g1/conf/supermimic/joint_attention.yaml",
+    "unisupermimic_g1/conf/supermimic/visual_parkour.yaml",
+    "unisupermimic_g1/conf/supermimic/visual_php.yaml",
+    "unisupermimic_g1/conf/supermimic/task/g1_super_visual_mimic/base.yaml",
+    "unisupermimic_g1/conf/supermimic/task/g1_super_visual_mimic/mjwarp.yaml",
     "unisupermimic_g1/conf/supermimic/task/g1_super_mimic/base.yaml",
     "unisupermimic_g1/conf/supermimic/task/g1_super_mimic/mjwarp.yaml",
     "unisupermimic_g1/conf/supermimic/task/g1_super_mimic/motrix.yaml",
@@ -29,12 +35,16 @@ G1_REQUIRED = {
     "unisupermimic_g1/evaluate.py",
     "unisupermimic_g1/registry.py",
     "unisupermimic_g1/scripts/train_supermimic.py",
+    "unisupermimic_g1/visual/mdp.py",
+    "unisupermimic_g1/visual/depth.py",
+    "unisupermimic_g1/visual/evaluate.py",
 }
 G1_ENTRY_POINTS = {
     "unisupermimic-boneseed",
     "unisupermimic-eval",
     "unisupermimic-train",
     "unisupermimic-video",
+    "unisupermimic-visual-eval",
 }
 
 
@@ -84,7 +94,7 @@ def _check_g1(wheel: Path) -> None:
     assert "mjwarp" in extras, f"mjwarp extra missing from {wheel}"
     requirements = metadata.get_all("Requires-Dist", [])
     assert any(
-        "unilab[mjwarp]" in requirement and "extra == 'mjwarp'" in requirement
+        "unilab[mjwarp" in requirement and "extra == 'mjwarp'" in requirement
         for requirement in requirements
     ), f"mjwarp dependency missing from {wheel}"
     missing_entry_points = sorted(

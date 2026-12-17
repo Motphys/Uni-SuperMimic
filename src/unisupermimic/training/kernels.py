@@ -30,6 +30,14 @@ class _Optimizer(Protocol):
         ...
 
 
+def world_model_steps(codec: StateCodec, window: int) -> int:
+    """Return how many transitions a codec scores in a window of recorded states."""
+    steps = window - int(getattr(codec, "drop_last_window_action", False))
+    if steps < 1:
+        raise ValueError("world-model window must contain at least one scored transition")
+    return steps
+
+
 def world_model_rollout(
     codec: StateCodec,
     step: Callable[[Any, torch.Tensor, torch.Tensor | None, Aux], Any],
@@ -43,7 +51,7 @@ def world_model_rollout(
     """Roll a differentiable world model over a batch of fixed-length windows."""
     state = codec.unflatten(states[:, 0])
     predictions = []
-    for index in range(window):
+    for index in range(world_model_steps(codec, window)):
         normalized = None if contexts is None else normalize_context(contexts[:, index])
         step_aux = {name: value[:, index] for name, value in aux.items()}
         state = step(state, actions[:, index], normalized, step_aux)
@@ -59,7 +67,18 @@ def world_model_error(
     std: torch.Tensor,
     error_floor: torch.Tensor,
 ) -> tuple[torch.Tensor, torch.Tensor]:
-    """Return the scaled, episode-masked window loss and final-step error."""
+    """Return the episode-masked window loss and final-step error.
+
+    A codec can replace the default running-standardized increment loss with
+    ``window_error(predicted, target, mask)``; the default path is unchanged.
+    """
+    window_error = getattr(codec, "window_error", None)
+    if window_error is not None:
+        steps = world_model_steps(codec, next_states.shape[1])
+        return cast(
+            "tuple[torch.Tensor, torch.Tensor]",
+            window_error(predicted, codec.unflatten(next_states[:, :steps]), mask[:, :steps]),
+        )
     std = torch.maximum(std, error_floor)
     error = (codec.error(predicted, codec.unflatten(next_states)) / std) ** 2
     error = error.mean(-1)
@@ -207,4 +226,5 @@ __all__ = [
     "td_lambda",
     "world_model_error",
     "world_model_rollout",
+    "world_model_steps",
 ]

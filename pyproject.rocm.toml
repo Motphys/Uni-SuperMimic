@@ -11,7 +11,7 @@ module-name = "unisupermimic"
 
 [project]
 name = "unisupermimic"
-version = "0.1.4"
+version = "0.2.0"
 description = "SuperMimic as a library: one differentiable world model, trained on any task that provides the contract"
 readme = "README.md"
 license = "Apache-2.0"
@@ -78,6 +78,7 @@ triton-rocm = [
     { index = "pytorch-rocm72", marker = "sys_platform == 'linux' and platform_machine == 'x86_64'" },
 ]
 unisupermimic-g1 = { workspace = true }
+uniray = { git = "https://github.com/unilabsim/uniray.git", rev = "f7463418df7315439e9de5fe86d80a37838e2068" }
 
 [tool.uv.workspace]
 members = ["tasks"]

@@ -1,0 +1,29 @@
+defaults:
+  - config
+  - override task: g1_super_visual_mimic/mjwarp
+  - _self_
+
+algo:
+  policy_type: visual
+  algo_log_name: supervisualmimic
+  iterations: 90001
+  wm_hidden: [2048, 2048, 2048]
+  wm_batches: 10
+  wm_batch: 2048
+  pi_batch: 4096
+  lr: 2.0e-4
+  lr_schedule: constant
+  pi_ema: 0.0
+  action_noise_std: 0.1
+  amp: none
+  ckpt_every: 5000
+  lr_decay_iters: 100000
+  compile: false
+  wm_graph: false
+  policy_graph: false
+  optimizer_graph: false
+  collect_graph: false
+
+training:
+  task_name: G1SuperVisualMimic
+  sim_backend: mjwarp

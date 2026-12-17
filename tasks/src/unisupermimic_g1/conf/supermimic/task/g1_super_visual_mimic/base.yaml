@@ -1,0 +1,233 @@
+# @package _global_
+env:
+  seed: null
+  scene:
+    model_file: tasks/src/unisupermimic_g1/assets/robots/g1/scene_supervisualmimic.xml
+    default_keyframe_name: stand
+    entities:
+      robot:
+        root_body_name: pelvis
+        joint_names: &g1_joints
+          - left_hip_pitch_joint
+          - left_hip_roll_joint
+          - left_hip_yaw_joint
+          - left_knee_joint
+          - left_ankle_pitch_joint
+          - left_ankle_roll_joint
+          - right_hip_pitch_joint
+          - right_hip_roll_joint
+          - right_hip_yaw_joint
+          - right_knee_joint
+          - right_ankle_pitch_joint
+          - right_ankle_roll_joint
+          - waist_yaw_joint
+          - waist_roll_joint
+          - waist_pitch_joint
+          - left_shoulder_pitch_joint
+          - left_shoulder_roll_joint
+          - left_shoulder_yaw_joint
+          - left_elbow_joint
+          - left_wrist_roll_joint
+          - left_wrist_pitch_joint
+          - left_wrist_yaw_joint
+          - right_shoulder_pitch_joint
+          - right_shoulder_roll_joint
+          - right_shoulder_yaw_joint
+          - right_elbow_joint
+          - right_wrist_roll_joint
+          - right_wrist_pitch_joint
+          - right_wrist_yaw_joint
+        actuator_names: *g1_joints
+        body_names:
+          - pelvis
+          - left_hip_pitch_link
+          - left_hip_roll_link
+          - left_hip_yaw_link
+          - left_knee_link
+          - left_ankle_pitch_link
+          - left_ankle_roll_link
+          - right_hip_pitch_link
+          - right_hip_roll_link
+          - right_hip_yaw_link
+          - right_knee_link
+          - right_ankle_pitch_link
+          - right_ankle_roll_link
+          - waist_yaw_link
+          - waist_roll_link
+          - torso_link
+          - left_shoulder_pitch_link
+          - left_shoulder_roll_link
+          - left_shoulder_yaw_link
+          - left_elbow_link
+          - left_wrist_roll_link
+          - left_wrist_pitch_link
+          - left_wrist_yaw_link
+          - right_shoulder_pitch_link
+          - right_shoulder_roll_link
+          - right_shoulder_yaw_link
+          - right_elbow_link
+          - right_wrist_roll_link
+          - right_wrist_pitch_link
+          - right_wrist_yaw_link
+        geom_names:
+          - pelvis_collision
+          - left_hip_collision
+          - left_thigh_collision
+          - left_shin_collision
+          - left_linkage_brace_collision
+          - left_foot1_collision
+          - left_foot2_collision
+          - left_foot3_collision
+          - left_foot4_collision
+          - left_foot5_collision
+          - left_foot6_collision
+          - left_foot7_collision
+          - right_hip_collision
+          - right_thigh_collision
+          - right_shin_collision
+          - right_linkage_brace_collision
+          - right_foot1_collision
+          - right_foot2_collision
+          - right_foot3_collision
+          - right_foot4_collision
+          - right_foot5_collision
+          - right_foot6_collision
+          - right_foot7_collision
+          - torso_collision
+          - head_collision
+          - left_shoulder_yaw_collision
+          - left_elbow_yaw_collision
+          - left_wrist_collision
+          - left_hand_collision
+          - right_shoulder_yaw_collision
+          - right_elbow_yaw_collision
+          - right_wrist_collision
+          - right_hand_collision
+      ground:
+        geom_names: [floor]
+      box_00: &box_entity
+        root_body_name: box_00
+        body_names: [box_00]
+        geom_names: [box_00_geom]
+      box_01: {<<: *box_entity, root_body_name: box_01, body_names: [box_01], geom_names: [box_01_geom]}
+      box_02: {<<: *box_entity, root_body_name: box_02, body_names: [box_02], geom_names: [box_02_geom]}
+      box_03: {<<: *box_entity, root_body_name: box_03, body_names: [box_03], geom_names: [box_03_geom]}
+      box_04: {<<: *box_entity, root_body_name: box_04, body_names: [box_04], geom_names: [box_04_geom]}
+      box_05: {<<: *box_entity, root_body_name: box_05, body_names: [box_05], geom_names: [box_05_geom]}
+      box_06: {<<: *box_entity, root_body_name: box_06, body_names: [box_06], geom_names: [box_06_geom]}
+      box_07: {<<: *box_entity, root_body_name: box_07, body_names: [box_07], geom_names: [box_07_geom]}
+      box_08: {<<: *box_entity, root_body_name: box_08, body_names: [box_08], geom_names: [box_08_geom]}
+      box_09: {<<: *box_entity, root_body_name: box_09, body_names: [box_09], geom_names: [box_09_geom]}
+      box_10: {<<: *box_entity, root_body_name: box_10, body_names: [box_10], geom_names: [box_10_geom]}
+      box_11: {<<: *box_entity, root_body_name: box_11, body_names: [box_11], geom_names: [box_11_geom]}
+      box_12: {<<: *box_entity, root_body_name: box_12, body_names: [box_12], geom_names: [box_12_geom]}
+      box_13: {<<: *box_entity, root_body_name: box_13, body_names: [box_13], geom_names: [box_13_geom]}
+      box_14: {<<: *box_entity, root_body_name: box_14, body_names: [box_14], geom_names: [box_14_geom]}
+      box_15: {<<: *box_entity, root_body_name: box_15, body_names: [box_15], geom_names: [box_15_geom]}
+  sim_dt: 0.005
+  ctrl_dt: 0.02
+  max_episode_seconds: 10.0
+  auto_reset: true
+  scale_rewards_by_dt: false
+  finite_validation_interval: 32
+  observations:
+    policy:
+      enable_corruption: false
+      terms:
+        obs:
+          func: unisupermimic_g1.visual.manager_terms.visual_obs
+          params: {command_name: motion}
+    future:
+      enable_corruption: false
+      terms:
+        goal:
+          func: unisupermimic_g1.visual.manager_terms.visual_goal
+          params:
+            command_name: motion
+            num_frames: ${env.commands.motion.goal_frames}
+  actions:
+    joint_pos:
+      _target_: unisupermimic_g1.visual.manager_terms.VisualActionCfg
+      entity_name: robot
+      command_name: motion
+  commands:
+    motion:
+      _target_: unisupermimic_g1.visual.manager_terms.VisualCommandCfg
+      entity_name: robot
+      mjcf_path: tasks/src/unisupermimic_g1/assets/robots/g1/supervisualmimic.xml
+      motion_files: [data/library/parkour16_train.pt]
+      variants: [0, 1, 2, 3, 4, 5, 6, 7]
+      box_pool_size: 16
+      motion_share: 0.5
+      eval_mode: false
+      compile: false
+      gamma: 0.99
+      src_fps: 50.0
+      reset_noise: true
+      max_episode_steps: 500
+      goal_frames: 10
+      history_length: 10
+      wm_structured: true
+      context_dim: 33
+      w_amp: 0.0
+      amp_tol: 0.02
+      amp_scale: 0.5
+      amp_min_height: 0.8
+      amp_ankles: [3, 6]
+      w_speed: 0.0
+      speed_min: 2.0
+      speed_tol: 0.3
+      speed_scale: 1.5
+      speed_bodies: [3, 6, 9, 11]
+      resampling_time_range: [1.0e9, 1.0e9]
+      depth_noise: true
+      depth_lag: [3, 4]
+  events:
+    startup_context:
+      _target_: unilab.managers.EventTermCfg
+      func: unisupermimic_g1.visual.manager_terms.VisualContextEvent
+      mode: startup
+      params:
+        command_name: motion
+        asset_cfg:
+          _target_: unilab.managers.SceneEntityCfg
+          name: robot
+          geom_names:
+            - left_foot1_collision
+            - left_foot2_collision
+            - left_foot3_collision
+            - left_foot4_collision
+            - left_foot5_collision
+            - left_foot6_collision
+            - left_foot7_collision
+            - right_foot1_collision
+            - right_foot2_collision
+            - right_foot3_collision
+            - right_foot4_collision
+            - right_foot5_collision
+            - right_foot6_collision
+            - right_foot7_collision
+  terminations:
+    hard:
+      _target_: unilab.managers.TerminationTermCfg
+      func: unisupermimic_g1.visual.manager_terms.visual_termination
+      params: {command_name: motion}
+    timeout:
+      _target_: unilab.managers.TerminationTermCfg
+      func: unisupermimic_g1.manager_terms.supermimic_timeout
+      time_out: true
+      params: {command_name: motion}
+    clip_end:
+      _target_: unilab.managers.TerminationTermCfg
+      func: unisupermimic_g1.manager_terms.supermimic_clip_end
+      time_out: true
+      params: {command_name: motion}
+  policy_observation_group: policy
+  critic_observation_group: future
+
+reward:
+  tracking:
+    _target_: unilab.managers.RewardTermCfg
+    func: unisupermimic_g1.manager_terms.supermimic_reward
+    weight: 1.0
+    params: {command_name: motion}

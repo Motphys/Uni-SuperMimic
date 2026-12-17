@@ -74,6 +74,7 @@ from unisupermimic.training.kernels import (
     td_lambda,
     world_model_error,
     world_model_rollout,
+    world_model_steps,
 )
 from unisupermimic.training.replay import ReplayBuffer
 from unisupermimic.training.sink import IterationReport, LogPeriod, SilentSink, TrainingSink
@@ -484,6 +485,8 @@ class SuperMimicLearner:
         self.actor_module = cast(nn.Module, actor).to(self.device)
         # An actor with input normalizers defines ``update_normalizers``; bound once.
         self._update_actor_normalizers = getattr(self.actor, "update_normalizers", None)
+        self._actor_auxiliary_loss = getattr(self.actor, "auxiliary_loss", None)
+        self._actor_auxiliary_stats = getattr(self.actor, "auxiliary_stats", None)
         self.critic = Critic(
             self._critic_input_dim(),
             config.critic_hidden,
@@ -766,10 +769,12 @@ class SuperMimicLearner:
         contexts: torch.Tensor | None,
         aux: Aux | None = None,
     ) -> Any:
-        """Roll the world model ``wm_window`` open-loop steps from each window start.
+        """Roll the codec's scored transitions from each window start.
 
         The predictions are stacked along a new window axis (dimension 1), in
-        whatever layout the codec's state has.
+        whatever layout the codec's state has. Most codecs score every action;
+        a codec with ``drop_last_window_action`` treats the window as states and
+        leaves its last action unscored.
         """
         return world_model_rollout(
             self.codec,
@@ -1029,8 +1034,9 @@ class SuperMimicLearner:
         context = self.mdp.normalize_context(transition["xi"]) if self._has_context else None
         aux = _aux_of(transition, self._aux_names)
         self.wm.in_norm.update(self.wm.inputs(initial, transition["a"], context, aux))
-        self.wm.out_norm.update(self.codec.targets(initial, next_state))
-        self.wm.inc_norm.update(self.codec.increments(initial, next_state))
+        if getattr(self.codec, "running_output_norm", True):
+            self.wm.out_norm.update(self.codec.targets(initial, next_state))
+            self.wm.inc_norm.update(self.codec.increments(initial, next_state))
         if self._dev_stats is not None:
             # The same statistics as the appends below, accumulated on the device: no
             # ``float()`` and no host branch, so the host runs on without waiting for the
@@ -1115,9 +1121,11 @@ class SuperMimicLearner:
             self._wm_step()
         else:
             step_graph.step(self._wm_step_body, {})
-        mask = window["mask"][:, -1]
+        steps = world_model_steps(self.codec, self.config.wm_window)
+        mask = window["mask"][:, steps - 1]
         mean_last_error = (last_error.detach() * mask).sum() / mask.sum().clamp(min=1)
-        return loss.detach() / self.config.wm_window, mean_last_error
+        loss_divisor = getattr(self.codec, "wm_loss_divisor", self.config.wm_window)
+        return loss.detach() / loss_divisor, mean_last_error
 
     def _wm_step(self) -> None:
         """Clip the world-model gradients and apply one optimizer step."""
@@ -1289,6 +1297,7 @@ class SuperMimicLearner:
         goal = self.mdp.goal(state, aux)
         initial_state = state
         states, actions, previous_actions, all_aux = [], [], [], []
+        auxiliary_losses = []
         for _ in range(self.config.horizon):
             if uses_previous:
                 previous_actions.append(previous_action)
@@ -1307,6 +1316,16 @@ class SuperMimicLearner:
                 )
             else:
                 state, previous_action, obs_hist, aux, goal = self._imag_step_fn(*step_args)
+            if self._actor_auxiliary_loss is not None:
+                auxiliary_loss = self._actor_auxiliary_loss()
+                if not isinstance(auxiliary_loss, torch.Tensor):
+                    raise TypeError("actor auxiliary_loss() must return a tensor")
+                if tuple(auxiliary_loss.shape) != (batch_size,):
+                    raise ValueError(
+                        "actor auxiliary_loss() must have shape (pi_batch,), "
+                        f"got {tuple(auxiliary_loss.shape)}"
+                    )
+                auxiliary_losses.append(auxiliary_loss)
             states.append(state)
             actions.append(previous_action)
             all_aux.append(aux)
@@ -1343,7 +1362,10 @@ class SuperMimicLearner:
             value_mean=v_mean,
             value_std=v_std,
         )
-        loss = -objective.mean()
+        if auxiliary_losses:
+            loss = (-objective + torch.stack(auxiliary_losses).sum(0)).mean()
+        else:
+            loss = -objective.mean()
         self.opt_pi.zero_grad(set_to_none=set_to_none)
         loss.backward()
         return (
@@ -2401,6 +2423,13 @@ class SuperMimicLearner:
                         grad_norm,
                         survival,
                     ) = self.policy_update()
+                    if self._actor_auxiliary_stats is not None:
+                        for name, value in self._actor_auxiliary_stats().items():
+                            if name in METRIC_NAMES or name in extra_metrics:
+                                raise ValueError(f"duplicate actor auxiliary metric {name!r}")
+                            if not isinstance(value, torch.Tensor):
+                                raise TypeError(f"actor auxiliary metric {name!r} must be a tensor")
+                            extra_metrics[name] = value.detach().mean()
                     for update in self._extra_updates:
                         for name, value in update().items():
                             if name in METRIC_NAMES or name in extra_metrics:

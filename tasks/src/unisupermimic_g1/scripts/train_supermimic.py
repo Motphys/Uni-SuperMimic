@@ -248,9 +248,11 @@ def main(
             env_cfg_override=env_override,
         )
         # TF32 pays off for fp32 training only; under bf16 autocast the heavy GEMMs
-        # already run in bf16. The library leaves torch's process-wide state alone.
-        torch.backends.cuda.matmul.allow_tf32 = learner_config.amp == "none"
-        torch.backends.cudnn.allow_tf32 = True
+        # already run in bf16. SuperVisualMimic keeps the reference recipe's FP32
+        # precision instead. The library leaves torch's process-wide state alone.
+        visual_task = str(cfg.training.task_name) == "G1SuperVisualMimic"
+        torch.backends.cuda.matmul.allow_tf32 = learner_config.amp == "none" and not visual_task
+        torch.backends.cudnn.allow_tf32 = not visual_task
         learner = SuperMimicLearner(
             env,
             learner_config,
@@ -286,10 +288,18 @@ def hydra_main(cfg: DictConfig) -> None:
 
 def cli() -> None:
     """Select the optional positional recipe before Hydra parses its flags and overrides."""
-    if sys.argv[1:2] == ["joint-attention"]:
-        sys.argv[1:2] = ["--config-name", "joint_attention"]
+    recipes = {
+        "joint-attention": "joint_attention",
+        "visual-parkour": "visual_parkour",
+        "visual-php": "visual_php",
+    }
+    if sys.argv[1:2] and sys.argv[1] in recipes:
+        sys.argv[1:2] = ["--config-name", recipes[sys.argv[1]]]
     if "--help" in sys.argv[1:] or "-h" in sys.argv[1:]:
-        print("Usage: unisupermimic-train [joint-attention] [Hydra options and overrides]\n")
+        print(
+            "Usage: unisupermimic-train [joint-attention|visual-parkour|visual-php] "
+            "[Hydra options and overrides]\n"
+        )
     hydra_main()
 
 

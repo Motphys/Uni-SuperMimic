@@ -104,6 +104,9 @@ def task_spec(mdp: SuperMimicMdp, *, actor: Any = None, exploration: Any = None)
         ]
     if actor is not None and getattr(actor, "uses_aux", False):
         hooks["actor_uses_aux"] = True
+    auxiliary_loss = getattr(actor, "auxiliary_loss", None) if actor is not None else None
+    if auxiliary_loss is not None:
+        hooks["actor_auxiliary_loss"] = f"{auxiliary_loss.__module__}.{auxiliary_loss.__qualname__}"
     if exploration is not None:
         description = {"type": _qualified_name(exploration)}
         for name in ("std", "rho", "uses_aux"):

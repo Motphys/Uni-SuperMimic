@@ -233,7 +233,14 @@ muon_modules: tuple[nn.Module, ...]   # optional: the submodules whose hidden Li
 The forward runs inside captured graphs during collection and imagination:
 fixed shapes, no host synchronization. An actor declaring `uses_aux = True`
 instead implements `forward(obs_hist, goal, aux)` and, when present,
-`update_normalizers(obs, goal, aux)`. The EMA average covers the actor's
+`update_normalizers(obs, goal, aux)`. An actor can also define
+`auxiliary_loss()`, returning one tensor per batch row from its latest forward;
+the learner sums this objective over the imagination horizon and adds it to the
+policy loss. The actor owns its gradient boundary (for example, an alignment
+loss can update only a visual encoder). `auxiliary_stats()` may expose named
+scalar tensors for detached metric reporting. The auxiliary objective is
+recorded in the checkpoint task specification; both hooks work with eager,
+checkpointed and captured policy updates. The EMA average covers the actor's
 parameters and buffers. The default `pi_opt="muon"` needs at least three
 `nn.Linear` layers in the actor; a smaller one goes with `pi_opt="adam"`.
 
