@@ -1,0 +1,13 @@
+defaults:
+  - visual_parkour
+  - _self_
+
+algo:
+  iterations: 20001
+  ckpt_every: 2500
+  lr_decay_iters: 25000
+
+env:
+  commands:
+    motion:
+      motion_files: [data/library/php5_train.pt]

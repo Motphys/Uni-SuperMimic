@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 import torch
 
-from tests.fakes import STATE_KEY, FakeEnv, LinearActor
+from tests.fakes import STATE_KEY, FakeEnv, FakeMdp, LinearActor
 from unisupermimic import ActorRunner, ObservationHistory, Policy
 from unisupermimic.inference import current_record
 
@@ -116,6 +116,28 @@ def test_runner_restarts_only_the_selected_rows() -> None:
         {"f": refreshed["f"][1:2]},
     )
     torch.testing.assert_close(runner.obs_hist.values[1], expected.expand(HIST, -1), rtol=0, atol=0)
+
+
+class _BiasedObservationMdp(FakeMdp):
+    def real_observation(self, state, previous_action, context, aux) -> torch.Tensor:
+        return self.observe(state, previous_action, context, aux) + 0.25
+
+
+def test_runner_uses_the_real_observation_hook() -> None:
+    env = FakeEnv(num_envs=2)
+    env.mdp = _BiasedObservationMdp()
+    env.init_state()
+    runner = ActorRunner(_policy(), env.mdp, env.num_envs)
+
+    runner.restart(env.state.info[STATE_KEY])
+
+    expected = env.mdp.real_observation(
+        env.mdp.codec.unflatten(env.state.info[STATE_KEY]["s"]),
+        env.state.info[STATE_KEY]["a_prev"],
+        env.state.info[STATE_KEY]["xi"],
+        {"f": env.state.info[STATE_KEY]["f"]},
+    )
+    torch.testing.assert_close(runner.obs_hist.values[:, 0], expected)
 
 
 def test_runner_clips_only_when_asked_and_rejects_non_actors() -> None:

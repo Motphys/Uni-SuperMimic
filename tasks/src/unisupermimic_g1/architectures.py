@@ -6,6 +6,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any, cast
 
+import torch
 from omegaconf import DictConfig, OmegaConf
 
 from unisupermimic import (
@@ -16,6 +17,7 @@ from unisupermimic import (
     SuperMimicConfig,
 )
 from unisupermimic.contracts import SuperMimicActor, SuperMimicMdp
+from unisupermimic_g1.visual.policy import VisualPolicy
 
 
 @dataclass(frozen=True)
@@ -72,6 +74,26 @@ def _build_joint(mdp, config, spec):
     )
 
 
+def _build_visual(mdp, config, spec):
+    actor = VisualPolicy(
+        mdp.obs_dim,
+        mdp.goal_dim,
+        mdp.codec.action_dim,
+        hist=mdp.history_length,
+        z_dim=int(spec["z_dim"]),
+        hidden=tuple(spec["hidden"]),
+        image_shape=tuple(spec.get("image_shape", (58, 87))),
+        command_dim=int(spec.get("command_dim", 15)),
+        latent_bc_weight=float(spec.get("latent_bc_weight", 0.1)),
+        slot_mix=spec.get("slot_mix"),
+        amp_dtype=config.amp_dtype,
+        no_sync=config.no_sync,
+    )
+    if config.compile:
+        actor.forward = torch.compile(actor.forward)
+    return actor
+
+
 def _legacy_mlp(args, current):
     hidden = args.get("test_hidden_dims") or args["policy_hidden"]
     return {"z_dim": int(args["z_dim"]), "hidden": list(hidden)}
@@ -102,6 +124,11 @@ POLICY_ARCHITECTURES = {
         },
         build=_build_joint,
         legacy_config=_legacy_joint,
+    ),
+    "visual": PolicyArchitecture(
+        version=1,
+        algo_fields={"z_dim": "z_dim", "policy_hidden": "hidden"},
+        build=_build_visual,
     ),
 }
 

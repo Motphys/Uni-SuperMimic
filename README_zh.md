@@ -332,6 +332,27 @@ CUDA_VISIBLE_DEVICES=0 MUJOCO_GL=egl uv run unisupermimic-video \
 
 默认将参考动作的 root XY 对齐策略，便于观察全身跟踪；传入 `--global-ghost` 可保留参考动作的全局位移。
 
+## SuperVisualMimic（mjwarp）
+
+视觉任务使用独立的 G1 sphere/capsule 碰撞模型和 16 个可重置 mocap 障碍，复用同一 learner 的 world model、replay、双 encoder 共享 decoder 与 latent alignment。深度由 UniRay 批量射线生成，训练使用 3–4 步延迟和原算法噪声；48 个可微地形 probes 同时进入 world model 和 privileged critic。
+
+从已有 SuperVisualMimic NPZ 资产构建训练/测试包（train 只用 variants 0–7，held-out 只用 8/9）：
+
+```bash
+uv run tools/prepare_parkour_assets.py --source /path/to/SuperVisualMimic
+```
+
+随后使用独立配方训练 Parkour16 或 PHP5：
+
+```bash
+CUDA_VISIBLE_DEVICES=0 uv run unisupermimic-train visual-parkour \
+  training.log_dir=runs/supervisualmimic_parkour_001
+CUDA_VISIBLE_DEVICES=0 uv run unisupermimic-train visual-php \
+  training.log_dir=runs/supervisualmimic_php_001
+```
+
+主实验对比、论文口径评估和训练效率见 [docs/supervisualmimic.md](docs/supervisualmimic.md)。
+
 ## 结果
 
 历史结果表与消融（LAFAN1、12000 轮 BONES-SEED、EMA/no-sync、Muon 以及开图前的默认配方）存档于 [docs/results_history.md](docs/results_history.md)（英文）。

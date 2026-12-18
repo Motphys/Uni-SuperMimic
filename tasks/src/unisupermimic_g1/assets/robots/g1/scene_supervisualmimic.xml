@@ -1,0 +1,36 @@
+<mujoco model="g1_29dof supervisualmimic scene">
+  <include file="supervisualmimic.xml"/>
+
+  <option integrator="implicitfast" timestep="0.005" cone="pyramidal" iterations="100" ls_iterations="50"/>
+  <statistic center="0 0 0.76" extent="0.5"/>
+
+  <asset>
+    <texture type="skybox" builtin="gradient" rgb1="0.55 0.55 0.57" rgb2="0.55 0.55 0.57" width="512" height="3072"/>
+    <texture type="2d" name="groundplane" builtin="checker" rgb1="0.62 0.62 0.63" rgb2="0.49 0.49 0.51" width="300" height="300"/>
+    <material name="groundplane" texture="groundplane" texuniform="true" texrepeat="1.25 1.25" reflectance="0.0"/>
+  </asset>
+
+  <worldbody>
+    <geom name="floor" size="0 0 0.05" type="plane" material="groundplane" friction="0.3 0.005 0.0001"/>
+    <body name="box_00" mocap="true" pos="0 0 -10"><geom name="box_00_geom" type="box" size="0.5 0.5 0.5" rgba="0.35 0.59 0.78 1" contype="2" conaffinity="0" condim="3" friction="0.9 0.005 0.0001"/></body>
+    <body name="box_01" mocap="true" pos="0 0 -10"><geom name="box_01_geom" type="box" size="0.5 0.5 0.5" rgba="0.35 0.59 0.78 1" contype="2" conaffinity="0" condim="3" friction="0.9 0.005 0.0001"/></body>
+    <body name="box_02" mocap="true" pos="0 0 -10"><geom name="box_02_geom" type="box" size="0.5 0.5 0.5" rgba="0.35 0.59 0.78 1" contype="2" conaffinity="0" condim="3" friction="0.9 0.005 0.0001"/></body>
+    <body name="box_03" mocap="true" pos="0 0 -10"><geom name="box_03_geom" type="box" size="0.5 0.5 0.5" rgba="0.35 0.59 0.78 1" contype="2" conaffinity="0" condim="3" friction="0.9 0.005 0.0001"/></body>
+    <body name="box_04" mocap="true" pos="0 0 -10"><geom name="box_04_geom" type="box" size="0.5 0.5 0.5" rgba="0.35 0.59 0.78 1" contype="2" conaffinity="0" condim="3" friction="0.9 0.005 0.0001"/></body>
+    <body name="box_05" mocap="true" pos="0 0 -10"><geom name="box_05_geom" type="box" size="0.5 0.5 0.5" rgba="0.35 0.59 0.78 1" contype="2" conaffinity="0" condim="3" friction="0.9 0.005 0.0001"/></body>
+    <body name="box_06" mocap="true" pos="0 0 -10"><geom name="box_06_geom" type="box" size="0.5 0.5 0.5" rgba="0.35 0.59 0.78 1" contype="2" conaffinity="0" condim="3" friction="0.9 0.005 0.0001"/></body>
+    <body name="box_07" mocap="true" pos="0 0 -10"><geom name="box_07_geom" type="box" size="0.5 0.5 0.5" rgba="0.35 0.59 0.78 1" contype="2" conaffinity="0" condim="3" friction="0.9 0.005 0.0001"/></body>
+    <body name="box_08" mocap="true" pos="0 0 -10"><geom name="box_08_geom" type="box" size="0.5 0.5 0.5" rgba="0.35 0.59 0.78 1" contype="2" conaffinity="0" condim="3" friction="0.9 0.005 0.0001"/></body>
+    <body name="box_09" mocap="true" pos="0 0 -10"><geom name="box_09_geom" type="box" size="0.5 0.5 0.5" rgba="0.35 0.59 0.78 1" contype="2" conaffinity="0" condim="3" friction="0.9 0.005 0.0001"/></body>
+    <body name="box_10" mocap="true" pos="0 0 -10"><geom name="box_10_geom" type="box" size="0.5 0.5 0.5" rgba="0.35 0.59 0.78 1" contype="2" conaffinity="0" condim="3" friction="0.9 0.005 0.0001"/></body>
+    <body name="box_11" mocap="true" pos="0 0 -10"><geom name="box_11_geom" type="box" size="0.5 0.5 0.5" rgba="0.35 0.59 0.78 1" contype="2" conaffinity="0" condim="3" friction="0.9 0.005 0.0001"/></body>
+    <body name="box_12" mocap="true" pos="0 0 -10"><geom name="box_12_geom" type="box" size="0.5 0.5 0.5" rgba="0.35 0.59 0.78 1" contype="2" conaffinity="0" condim="3" friction="0.9 0.005 0.0001"/></body>
+    <body name="box_13" mocap="true" pos="0 0 -10"><geom name="box_13_geom" type="box" size="0.5 0.5 0.5" rgba="0.35 0.59 0.78 1" contype="2" conaffinity="0" condim="3" friction="0.9 0.005 0.0001"/></body>
+    <body name="box_14" mocap="true" pos="0 0 -10"><geom name="box_14_geom" type="box" size="0.5 0.5 0.5" rgba="0.35 0.59 0.78 1" contype="2" conaffinity="0" condim="3" friction="0.9 0.005 0.0001"/></body>
+    <body name="box_15" mocap="true" pos="0 0 -10"><geom name="box_15_geom" type="box" size="0.5 0.5 0.5" rgba="0.35 0.59 0.78 1" contype="2" conaffinity="0" condim="3" friction="0.9 0.005 0.0001"/></body>
+  </worldbody>
+
+  <keyframe>
+    <key name="stand" qpos="0 0 0.793 1 0 0 0 -0.312 0 0 0.669 -0.363 0 -0.312 0 0 0.669 -0.363 0 0 0 0 0.2 0.2 0 0.6 0 0 0 0.2 -0.2 0 0.6 0 0 0"/>
+  </keyframe>
+</mujoco>

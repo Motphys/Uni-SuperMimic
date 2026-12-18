@@ -338,6 +338,27 @@ CUDA_VISIBLE_DEVICES=0 MUJOCO_GL=egl uv run unisupermimic-video \
 
 By default, the reference root XY is aligned with the policy to highlight whole-body tracking. Pass `--global-ghost` to preserve the reference motion's global displacement.
 
+## SuperVisualMimic (mjwarp)
+
+The visual task uses a separate G1 sphere/capsule collision model and 16 resettable mocap obstacles. It keeps the learner's world model and replay, with dual motion/depth encoders, a shared decoder and latent alignment. UniRay produces batched depth images with the reference 3–4-step delay and noise; 48 differentiable terrain probes feed both the world model and the privileged critic.
+
+Build train/test packs from existing SuperVisualMimic NPZ assets (training uses only variants 0–7, held-out evaluation only 8/9):
+
+```bash
+uv run tools/prepare_parkour_assets.py --source /path/to/SuperVisualMimic
+```
+
+Train the independent Parkour16 or PHP5 recipes:
+
+```bash
+CUDA_VISIBLE_DEVICES=0 uv run unisupermimic-train visual-parkour \
+  training.log_dir=runs/supervisualmimic_parkour_001
+CUDA_VISIBLE_DEVICES=0 uv run unisupermimic-train visual-php \
+  training.log_dir=runs/supervisualmimic_php_001
+```
+
+See [docs/supervisualmimic.md](docs/supervisualmimic.md) for the main-experiment comparison, paper-metric evaluation and training efficiency.
+
 ## Results
 
 Previous result tables and ablations (LAFAN1, the 12000-iteration BONES-SEED run, EMA/no-sync, Muon, and the pre-graph default recipe) are archived in [docs/results_history.md](https://github.com/Motphys/Uni-SuperMimic/blob/main/docs/results_history.md).

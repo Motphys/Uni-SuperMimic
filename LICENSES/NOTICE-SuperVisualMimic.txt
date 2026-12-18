@@ -1,0 +1,31 @@
+SuperVisualMimic
+Copyright 2026 The SuperVisualMimic Authors
+https://github.com/SuperVisualMimic/SuperVisualMimic
+
+Licensed under the Apache License, Version 2.0.
+
+The SuperVisualMimic task adaptation in tasks/src/unisupermimic_g1/visual/
+is derived from SuperVisualMimic at commit 6db2a22. Its terrain-aware world
+model, visual policy, depth processing, terrain features, and evaluation
+semantics are ported to the UniSuperMimic and UniLab contracts.
+
+SuperVisualMimic is itself a derivative work of SuperMimic
+(https://github.com/HybridRobotics/supermimic), Copyright 2026 The
+SuperMimic Authors, licensed under the Apache License, Version 2.0.
+SuperMimic contains code inspired by ControlVAE (BSD-3-Clause),
+robotic_world_model (Apache-2.0), and DreamerV3 (MIT).
+
+The depth-noise model follows Perceptive Humanoid Parkour
+(https://github.com/amazon-far/php_parkour), Copyright Amazon.com, Inc. or
+its affiliates, licensed under the Apache License, Version 2.0. The pool of
+resizable boxes follows parkour_mjlab
+(https://github.com/yhx1203/parkour_mjlab), Copyright 2026 yhx1203, also
+licensed under the Apache License, Version 2.0.
+
+The visual G1 description is adapted from mjlab's Unitree G1 model
+(https://github.com/mujocolab/mjlab, Apache-2.0; pinned research commit
+dd51a9fcc98791a2f0b018b3c7f71a3eefd5ecdd). The Unitree G1 description
+carries the BSD 3-Clause license, Copyright (c) 2016-2024 HangZhou YuShu
+TECHNOLOGY CO.,LTD. ("Unitree Robotics").
+
+External motion datasets and robot assets retain their own licenses.

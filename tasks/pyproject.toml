@@ -20,22 +20,23 @@ authors = [{ name = "UniSuperMimic Authors" }]
 requires-python = ">=3.11,<3.14"
 dependencies = [
     "unisupermimic[tensorboard]",
-    "unilab[mujoco,motrix]==1.6.4",
+    "unilab[mujoco,motrix]==1.7.0",
     "imageio[ffmpeg]>=2.37",
-    # Follows unilab 1.6.4's MuJoCo 4.0.1 runtime line (mjwarp + mujoco extras).
-    "mujoco~=4.0.1",
+    # Follows unilab 1.7.0's MuJoCo 4.1 runtime line (mjwarp + mujoco extras).
+    "mujoco~=4.1.0",
     "pillow>=10",
 ]
 
 [project.optional-dependencies]
 # The GPU MuJoCo-Warp backend (CUDA only; the ROCm profile installs without it).
-mjwarp = ["unilab[mjwarp]==1.6.4"]
+mjwarp = ["unilab[mjwarp,ray]==1.7.0", "unisim-core~=2.11.0", "uniray[warp]==0.3.0"]
 
 [project.scripts]
 unisupermimic-train = "unisupermimic_g1.scripts.train_supermimic:cli"
 unisupermimic-eval = "unisupermimic_g1.evaluate:main"
 unisupermimic-video = "unisupermimic_g1.render:main"
 unisupermimic-boneseed = "unisupermimic_g1.data.boneseed:main"
+unisupermimic-visual-eval = "unisupermimic_g1.visual.evaluate:main"
 
 [project.entry-points."unilab.tasks"]
 unisupermimic_g1 = "unisupermimic_g1"
@@ -45,3 +46,4 @@ Repository = "https://github.com/Motphys/Uni-SuperMimic"
 
 [tool.uv.sources]
 unisupermimic = { workspace = true }
+uniray = { git = "https://github.com/unilabsim/uniray.git", rev = "e5afe7c5d1e5ab242e9d5100360e0bafe47032ea" }

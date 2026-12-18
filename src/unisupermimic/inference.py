@@ -96,12 +96,15 @@ class ActorRunner:
         self.action_clip = action_clip
         self.obs_hist = ObservationHistory(num_envs, mdp.history_length, mdp.obs_dim, self.device)
         self._aux_names = tuple(aux_specs(mdp))
+        self._real_observation = getattr(mdp, "real_observation", mdp.observe)
 
     def _observation(self, record: Mapping[str, torch.Tensor]) -> torch.Tensor:
-        """The current observation of a record, computed by the MDP on its device."""
+        """The current real observation of a record, computed on the MDP's device."""
         state = self.mdp.codec.unflatten(record["s"])
         aux = {name: record[name] for name in self._aux_names}
-        return self.mdp.observe(state, record.get("a_prev"), record.get("xi"), aux).to(self.device)
+        return self._real_observation(state, record.get("a_prev"), record.get("xi"), aux).to(
+            self.device
+        )
 
     def _goal(self, record: Mapping[str, torch.Tensor]) -> torch.Tensor | None:
         """The current goal of a record, or ``None`` for a task without one."""

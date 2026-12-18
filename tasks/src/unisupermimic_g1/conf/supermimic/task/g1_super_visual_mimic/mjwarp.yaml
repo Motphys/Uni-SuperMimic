@@ -1,0 +1,13 @@
+# @package _global_
+defaults:
+  - /task/g1_super_visual_mimic/base
+  - _self_
+
+training:
+  task_name: G1SuperVisualMimic
+  sim_backend: mjwarp
+
+env:
+  mjwarp_nconmax: 320
+  mjwarp_njmax: 600
+  autoreset_cuda_graph: false

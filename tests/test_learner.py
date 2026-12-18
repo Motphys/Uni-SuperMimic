@@ -21,6 +21,7 @@ from tests.fakes import (
     STATE_KEY,
     ExamFakeEnv,
     FakeEnv,
+    FakeMdp,
     LinearActor,
     MarginFakeEnv,
     make_config,
@@ -234,6 +235,31 @@ def test_collect_and_updates_run_on_cpu(tmp_path) -> None:
     assert isinstance(learner.actor_module, nn.Module)
     assert learner.actor_module.enc[0].in_features == 6  # goal_dim of the fake task
     assert learner.actor_module.dec[-1].out_features == 2
+
+
+def test_real_observation_hook_applies_to_collection_and_replay_history(tmp_path) -> None:
+    class BiasedMdp(FakeMdp):
+        def real_observation(self, state, previous_action, context, aux) -> torch.Tensor:
+            plain = self.observe(state, previous_action, context, aux)
+            if plain.ndim == 3:
+                self.warm_history = plain
+                self.biased_warm_history = plain + 0.25
+            return plain + 0.25
+
+    env = FakeEnv()
+    env.mdp = BiasedMdp()
+    learner = SuperMimicLearner(env, make_config(), tmp_path)
+    record = {name: value.clone() for name, value in learner._state_info().items()}
+    learner.collect(1)
+
+    plain = learner.mdp.observe(
+        learner.codec.unflatten(record["s"]), record["a_prev"], record["xi"], {"f": record["f"]}
+    )
+    torch.testing.assert_close(learner.obs_hist[:, -1], plain + 0.25)
+
+    learner.policy_update()
+    assert env.mdp.warm_history is not None
+    torch.testing.assert_close(env.mdp.biased_warm_history, env.mdp.warm_history + 0.25)
 
 
 def test_structured_codec_targets_feed_the_increment_normalizer(tmp_path) -> None:
@@ -901,6 +927,56 @@ def test_margin_fail_ema_is_logged_to_tensorboard(tmp_path) -> None:
     # refresh yet); every later window-1 iteration carries the refreshed mean.
     assert [event.step for event in events] == [2, 3]
     assert all(event.value == pytest.approx(0.42) for event in events)
+
+
+def test_collect_once_per_iteration_matches_fractional_update_schedule(tmp_path) -> None:
+    class ExtraMdp(FakeMdp):
+        def extra_updates(self):
+            return (lambda: {"task_metric": torch.tensor(2.0)},)
+
+    env = FakeEnv()
+    env.mdp = ExtraMdp()
+    learner = SuperMimicLearner(
+        env, make_config(utd=0.4, collect_once_per_iteration=True), tmp_path
+    )
+    reports = []
+
+    class Recorder:
+        def start(self, run, **kwargs) -> None: ...
+        def on_status(self, status: str) -> None: ...
+        def on_warmup_done(self) -> None: ...
+        def on_checkpoint(self, path) -> None: ...
+        def finish(self) -> None: ...
+        def close(self) -> None: ...
+        def on_iteration(self, report) -> None:
+            reports.append(report)
+
+    learner.train(run=make_run(iterations=6, log_every=5, checkpoint_every=100), sink=Recorder())
+
+    assert [report.collect_steps for report in reports[:6]] == [1] * 6
+    assert [report.policy_updated for report in reports[:6]] == [
+        True,
+        False,
+        False,
+        True,
+        False,
+        True,
+    ]
+    period = reports[4].period
+    assert period.metric_means["task_metric"] == pytest.approx(2.0)
+    assert period.metric_means["wm_loss"] == pytest.approx(
+        (reports[0].metrics["wm_loss"] + reports[3].metrics["wm_loss"]) / 2
+    )
+
+    multiple_env = FakeEnv()
+    multiple_env.mdp = ExtraMdp()
+    multiple = SuperMimicLearner(
+        multiple_env,
+        make_config(utd=2.0, collect_once_per_iteration=True),
+        tmp_path / "multiple",
+    )
+    multiple.train(run=make_run(iterations=2, checkpoint_every=100), sink=Recorder())
+    assert [report.policy_updated for report in reports[6:]] == [True, True]
 
 
 def test_close_releases_the_cuda_graphs_and_train_reports_the_last_period(tmp_path) -> None:

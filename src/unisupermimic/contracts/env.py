@@ -33,6 +33,15 @@ class SuperMimicActor(Protocol):
     step before the forward when it exists. An actor that declares
     ``uses_aux = True`` instead receives ``forward(obs_hist, goal, aux)`` and
     ``update_normalizers(obs, goal, aux)`` in collection and imagination.
+
+    An actor may also define ``auxiliary_loss()`` returning one loss per row of
+    its latest forward. During imagination the learner calls it after every
+    actor forward and adds the sum over the horizon to the policy objective.
+    The actor owns the loss graph: for example, latent alignment can detach its
+    target and every non-visual input so its gradient updates only the visual
+    encoder. ``auxiliary_stats()`` may return a mapping of named tensors from
+    the latest forward; the learner logs their detached means. Both hooks must
+    keep fixed shapes and avoid host synchronization on CUDA-graph paths.
     """
 
     def forward(self, obs_hist: torch.Tensor, goal: torch.Tensor | None) -> torch.Tensor:

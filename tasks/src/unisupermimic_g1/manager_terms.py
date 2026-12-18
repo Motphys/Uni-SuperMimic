@@ -83,6 +83,8 @@ def sample_start_frames(
     rng: ManagerRng,
     update: torch.Tensor | None = None,
     cdf_sampling: bool = False,
+    probabilities: torch.Tensor | None = None,
+    frame_sampler: Callable[[torch.Tensor, torch.Tensor], torch.Tensor | None] | None = None,
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """Sample one-second bins and uniformly sample a frame inside each bin.
 
@@ -90,17 +92,24 @@ def sample_start_frames(
     ``cdf_sampling`` draws the categorical bin choice through inverse-CDF
     ``searchsorted`` instead of ``rng.choice``: the choice wrapper validates
     its probability table with host reads, which the fixed-shape reset
-    (sampling every step) must avoid.
+    (sampling every step) must avoid. ``probabilities`` overrides the default
+    EMA-based distribution for task-specific samplers.
     """
-    probabilities = start_bin_probabilities(bin_G, bin_w_avg, gamma, update=update)
+    if probabilities is None:
+        probabilities = start_bin_probabilities(bin_G, bin_w_avg, gamma, update=update)
     if cdf_sampling:
         cdf = torch.cumsum(probabilities, dim=0)
         bins = torch.searchsorted(cdf, rng.random((num_samples,)) * cdf[-1])
         bins = bins.clamp(max=motion.num_bins - 1)
     else:
         bins = rng.choice(motion.num_bins, (num_samples,), p=probabilities)
+    if frame_sampler is not None:
+        frames = frame_sampler(bins, rng.random((num_samples,)))
+        if frames is not None:
+            return frames, bins
     start = motion.bin_start[bins]
-    end = torch.minimum(start + BIN_FRAMES, motion.clip_end[motion.bin_clip[bins]])
+    bin_frames = getattr(motion, "bin_frames", BIN_FRAMES)
+    end = torch.minimum(start + bin_frames, motion.clip_end[motion.bin_clip[bins]])
     frames = start + (rng.random((num_samples,)) * (end - start).float()).long()
     frames = torch.minimum(frames, motion.clip_end[motion.bin_clip[bins]] - 1)
     return frames, bins
@@ -735,6 +744,19 @@ class SuperMimicCommand(CommandTerm):
         self._exam_clip_cursor.copy_(torch.where(advance, cursor, self._exam_clip_cursor))
         return self.motion.clip_start[self._exam_clip_cursor]
 
+    def clamp_reset_joints(self, position: torch.Tensor) -> torch.Tensor:
+        """Clamp reset joint positions to the task's configured limits."""
+        return torch.clamp(position, self.kin.q_lo, self.kin.q_hi)
+
+    def reset_probabilities(self, update: torch.Tensor | None = None) -> torch.Tensor:
+        """Return the start-bin distribution for this command's reset sampler."""
+        return start_bin_probabilities(self.bin_G, self.bin_w_avg, self.gamma, update=update)
+
+    def sample_frames(self, bins: torch.Tensor, random: torch.Tensor) -> torch.Tensor | None:
+        """Override the bin-to-frame mapping for task-specific reset samplers."""
+        del bins, random
+        return None
+
     def reset(
         self,
         env_ids: torch.Tensor | slice | ResetSelection | None = None,
@@ -771,6 +793,8 @@ class SuperMimicCommand(CommandTerm):
                     self._rng,
                     update=reset_mask.any(),
                     cdf_sampling=True,
+                    probabilities=self.reset_probabilities(update=reset_mask.any()),
+                    frame_sampler=self.sample_frames,
                 )
                 # Frontier practice: a fixed-ratio Bernoulli share of the
                 # practice rows restarts in a failed clip's frontier window
@@ -795,6 +819,8 @@ class SuperMimicCommand(CommandTerm):
                     self.gamma,
                     rows.numel(),
                     self._rng,
+                    probabilities=self.reset_probabilities(),
+                    frame_sampler=self.sample_frames,
                 )
                 if self._exam_margin and self._frontier_frac > 0.0:
                     frames, bins = self._frontier_override(frames, bins, self.exam_mask[rows])
@@ -849,7 +875,7 @@ class SuperMimicCommand(CommandTerm):
                     selected_w,
                     selected_q,
                 )
-        q = torch.clamp(q, self.kin.q_lo, self.kin.q_hi)
+        q = self.clamp_reset_joints(q)
         # Stage the exact written state into the fixed-address carrier (in the
         # command.state() layout: world position without env origins). The
         # reset-segment graph replays this alongside the sim write, so the

@@ -383,6 +383,8 @@ class SuperMimicLogger:
             "Perf/iteration_time": report.iteration_time,
             "Perf/collect_time": report.collect_time,
             "Perf/learning_time": report.learn_time,
+            "Perf/wm_time": report.wm_time,
+            "Perf/pi_time": report.pi_time,
             "Perf/it_per_s": self._it_per_s,
             "Perf/sim_steps_per_s": self._sim_steps_per_s,
         }
