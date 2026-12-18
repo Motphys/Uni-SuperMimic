@@ -47,19 +47,24 @@ Parkour16 汇总产物为 `original_parkour_seed{0,1,2}_scores/summary.json`；�
 
 ## 本仓迁移结果
 
-正式训练已启动，种子和运行目录为 Parkour16 seed0/1/2：`runs/supervisualmimic_parkour_seed0_003`、`runs/supervisualmimic_parkour_seed1_001`、`runs/supervisualmimic_parkour_seed2_001`；PHP5 seed0：`runs/supervisualmimic_php_seed0_004`。均使用上述语义一致的提交、4096 environments、每次 iteration 采集一次和采集 CUDA graph。最终成功数只来自完整训练 checkpoint 的 held-out 评估。诊断性 seed1 clock 在 70k/75k 分别为 139/138（`diagnostics/`），仅用于观察训练轨迹，不计入最终四快照均值。
+正式训练已启动，种子和运行目录为 Parkour16 seed0/1/2：`runs/supervisualmimic_parkour_seed0_003`、`runs/supervisualmimic_parkour_seed1_001`、`runs/supervisualmimic_parkour_seed2_001`；PHP5 seed0：`runs/supervisualmimic_php_seed0_004`。均使用上述语义一致的提交、4096 environments、每次 iteration 采集一次和采集 CUDA graph。最终成功数只来自完整训练 checkpoint 的 held-out 评估。诊断性 seed1 clock 在 70k/75k 分别为 139/138（`diagnostics/`）；80k 正式评估中 seed1/2 clock 为 154/141，原仓对应为 165/153；seed1/2 在 85k 分别为 149/166，原仓对应为 162/166。上述中间值仅用于观察训练轨迹，不计入最终四快照均值。
 
 | 数据集 | Seed | Checkpoint | Variant / schedule | 成功数 | 训练时间 | 吞吐 |
 | --- | ---: | ---: | --- | ---: | ---: | ---: |
-| Parkour16 | 0 / 1 / 2 | 90k | 8 / clock | 待评估 | 待汇总 | 待汇总 |
+| Parkour16 | 0 | 90k | 8 / 最后四快照均值 | **146.13**（90k：151 / 162） | 约 13:20:00 | 约 1.88 iterations/s（全程平均）；约 2.19（恢复段稳态） |
+| Parkour16 | 1 | 90k | 8 / 最后四快照均值 | **150.75**（90k：154 / 161） | 约 12:11:24 | 约 2.05 iterations/s（全程平均） |
+| Parkour16 | 2 | 90k | 8 / 最后四快照均值 | **152.38**（90k：156 / 150） | 约 12:06:42 | 约 2.06 iterations/s（全程平均）；约 2.20（恢复段稳态） |
+| Parkour16 | 三种子均值 | 90k | 8 / 最后四快照均值 | **149.75** | 约 12:32:42 | 约 1.99 iterations/s（全程平均） |
 | PHP5 | 0 | 20k | 8/9 / clock 合计 | **39/40**（20+19） | 2:43:10（9789.82 秒） | 2.04 iterations/s（含启动平均）；约 2.10（长训稳态） |
 | PHP5 | 0 | 20k | 8/9 / commander 合计 | **40/40**（20+20） | 同上 | 同上 |
+
+Parkour16 三种子的最后四快照均值为 146.13/150.75/152.38，总均值 149.75；原仓为 146.50/159.00/162.25，总均值 155.92。90k clock/commander 分别为 151/162、154/161、156/150，原仓为 149/154、152/161、162/167。variant 9 的 90k clock/commander 分别为 160/159、150/162、156/152，原仓为 147/153、158/162、166/164。
 
 PHP5 迁移产物在 `runs/supervisualmimic_php_seed0_004/scores/`：variant 8/9 的 clock 分别为 20/20 和 19/20，与原仓逐项一致；commander 两个 variant 均为 20/20。训练在 20,001 iterations 正常结束，使用 20k checkpoint 评估。原仓 commander 合计为 37/40；因此在本单 checkpoint 上，原仓 clock/commander 平均为 38/40，迁移平均为 39.5/40，论文为 40/40。
 
 ## 对比与效率分析
 
-- **Parkour16 效果**：论文三种子均值 166.7/185，本次原仓 90k 为 155.92/185，少 10.78 个片段。论文为 100k，本次为 90k，且设备不同，不能把差异单独归因于设备或实现。迁移最后四快照评估尚在进行，不能用训练 reward 补齐。
+- **Parkour16 效果**：论文三种子均值 166.7/185，本次原仓 90k 为 155.92/185，少 10.78 个片段。论文为 100k，本次为 90k，且设备不同，不能把差异单独归因于设备或实现。迁移三种子最后四快照均值 149.75/185，比本次原仓低 6.17，比论文均值低 16.95；seed0 与原仓只差 0.375，主要差距来自 seed1/2。迁移已达到原仓同量级，但没有逐 seed 完全复现。
 - **PHP5 效果**：论文 40/40；原仓本次 clock/commander 平均 38/40，迁移平均 39.5/40。迁移 variant 8/9 的 clock 与原仓完全一致，commander 更高，说明迁移策略在该主实验上达到原仓同量级。
 - **Parkour16 效率**：原仓三种子全程平均约 2.99 iterations/s。迁移首段长训稳态约 1.77–2.05 iterations/s，恢复段经 motion-goal 复用、设备端 mocap 写入和图优化后约 2.20 iterations/s；20-iteration 短基准曾测得 3.43 iterations/s，但不能代表长训，因此不宣称整体快于原仓。
 - **PHP5 效率**：原仓含启动平均 2.936 iterations/s、耗时 6811.40 秒；迁移含启动平均约 2.04 iterations/s、耗时 9789.82 秒，迁移约为原仓 1.44 倍 wall-clock。
