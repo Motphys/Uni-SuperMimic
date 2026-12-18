@@ -121,9 +121,9 @@ class UniRayDepthAdapter(DepthSensor):
         body_pos, body_quat = self.body_pose(aux_state, joint_pos)
         inference = torch.is_inference(terrain_ids)
         version = (id(terrain_ids), -1 if inference else terrain_ids._version)
-        geometry_changed = update_geometry and (
-            inference or self._terrain_versions.get(batch_size) != version
-        )
+        # Inference tensors have no version counter: their identity is the cache
+        # key, so a caller changing terrain contents must provide a new tensor.
+        geometry_changed = update_geometry and self._terrain_versions.get(batch_size) != version
         self._terrain_versions[batch_size] = version
         return camera(body_pos, body_quat, boxes, episode_noise, update_geometry=geometry_changed)
 

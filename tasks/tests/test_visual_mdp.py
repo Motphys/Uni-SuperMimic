@@ -260,7 +260,7 @@ def test_wm_window_recomputes_its_own_motion_goal_after_actor_goal() -> None:
     torch.testing.assert_close(mdp.last_critic_features[:, 71 : 71 + GOAL_DIM], expected)
 
 
-def test_uniray_adapter_updates_inference_geometry_without_version_counter() -> None:
+def test_uniray_adapter_uses_inference_tensor_identity_without_version_counter() -> None:
     class Camera:
         def __init__(self) -> None:
             self.updates = []
@@ -279,8 +279,10 @@ def test_uniray_adapter_updates_inference_geometry_without_version_counter() -> 
         terrain = torch.tensor([0, 1])
         adapter(torch.zeros(2, 7), torch.zeros(2, NUM_J), terrain, torch.zeros(2, 7))
         adapter(torch.zeros(2, 7), torch.zeros(2, NUM_J), terrain, torch.zeros(2, 7))
+        terrain = torch.tensor([0, 1])
+        adapter(torch.zeros(2, 7), torch.zeros(2, NUM_J), terrain, torch.zeros(2, 7))
 
-    assert camera.updates == [True, True]
+    assert camera.updates == [True, False, True]
 
 
 def test_termination_adds_strict_three_dimensional_distance() -> None:

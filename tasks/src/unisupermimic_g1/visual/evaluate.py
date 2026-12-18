@@ -455,8 +455,17 @@ def evaluate(
         batch_finished = torch.zeros_like(done)
         local_steps = torch.zeros(env.num_envs, dtype=torch.long, device=device)
         batch_started = time.monotonic()
+        step_count = 0
 
-        while not bool((done & real).all()):
+        while not bool(done[:count].all()):
+            step_count += 1
+            if step_count % 100 == 0:
+                print(
+                    f"[visual-eval] clips {lo}:{lo + count} step {step_count} "
+                    f"local={int(local_steps.max())}/{int(limits.max())} "
+                    f"done={int(done[:count].sum())}/{count}",
+                    flush=True,
+                )
             active = ~done
             scored = active & real
             active_clips = slots[scored]
