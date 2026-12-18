@@ -43,7 +43,7 @@
 | PHP5 | 0 | 20k | 8/9 / clock 合计 | **39/40** | 1:53:31 | 同上 |
 | PHP5 | 0 | 20k | 8/9 / commander 合计 | **37/40**（19+18） | 同上 | 同上 |
 
-Parkour16 汇总产物为 `original_parkour_seed{0,1,2}_scores/summary.json`；每个目录含 75k/80k/85k/90k 的 clock/commander 逐片段 JSON。PHP5 评估产物为 `php5_seed0_it20000_v8.json` 和 `php5_seed0_it20000_v9.json`，逐 variant 分别评估 20 个有障碍片段。训练目录为 `logs/SuperVisualMimic-G1/2026-12-17_15-05-14`，`info.json` 的训练耗时为 6811.40 秒（含启动），对应平均 2.936 iterations/s。这里报告的是 20k 单 checkpoint、两种 variant 的 clock 描述性汇总，不冒充原仓 clock/commander 与最后四快照联合的最终 run score，也不把训练 reward 作为成功数。
+Parkour16 汇总产物为 `original_parkour_seed{0,1,2}_scores/summary.json`；每个目录含 75k/80k/85k/90k 的 clock/commander 逐片段 JSON。90k 单障碍（83）/多障碍（102）成功数分别为：seed0 clock 76/73、commander 74/80；seed1 clock 75/77、commander 78/83；seed2 clock 80/82、commander 81/86。PHP5 评估产物为 `php5_seed0_it20000_v8.json` 和 `php5_seed0_it20000_v9.json`，逐 variant 分别评估 20 个有障碍片段。训练目录为 `logs/SuperVisualMimic-G1/2026-12-17_15-05-14`，`info.json` 的训练耗时为 6811.40 秒（含启动），对应平均 2.936 iterations/s。这里报告的是 20k 单 checkpoint、两种 variant 的 clock 描述性汇总，不冒充原仓 clock/commander 与最后四快照联合的最终 run score，也不把训练 reward 作为成功数。
 
 ## 本仓迁移结果
 
