@@ -194,6 +194,8 @@ class _PendingIteration:
     learning_rate: float
     collect_time: float
     learn_time: float
+    wm_time: float
+    pi_time: float
     policy_updated: bool
     exam_fail_ema: float | None
     reads: _Reads
@@ -492,6 +494,7 @@ class SuperMimicLearner:
         self._actor_auxiliary_loss = getattr(self.actor, "auxiliary_loss", None)
         self._actor_auxiliary_stats = getattr(self.actor, "auxiliary_stats", None)
         self._real_observation = getattr(self.mdp, "real_observation", self.mdp.observe)
+        self._wm_normalizer_inputs = getattr(self.mdp, "wm_normalizer_features", self.wm.inputs)
         self.critic = Critic(
             self._critic_input_dim(),
             config.critic_hidden,
@@ -1040,7 +1043,9 @@ class SuperMimicLearner:
         next_state = self.codec.unflatten(transition["s1"])
         context = self.mdp.normalize_context(transition["xi"]) if self._has_context else None
         aux = _aux_of(transition, self._aux_names)
-        self.wm.update_input_normalizer(self.wm.inputs(initial, transition["a"], context, aux))
+        self.wm.update_input_normalizer(
+            self._wm_normalizer_inputs(initial, transition["a"], context, aux)
+        )
         if getattr(self.codec, "running_output_norm", True):
             self.wm.out_norm.update(self.codec.targets(initial, next_state))
             self.wm.inc_norm.update(self.codec.increments(initial, next_state))
@@ -2176,6 +2181,7 @@ class SuperMimicLearner:
                 extra_metrics: Mapping[str, torch.Tensor],
                 wm_finite: torch.Tensor,
                 log_row: bool,
+                updated: bool,
             ) -> _Reads:
                 """Queue the host copies of one iteration's metrics without waiting."""
                 cuda = self.device.type == "cuda"
@@ -2222,18 +2228,27 @@ class SuperMimicLearner:
                     dev_sums=None,
                     stats=None,
                 )
-                if log_row and extra_metrics:
-                    reads.extra_aggregate = {
-                        key: host(torch.stack([*extra_aggregate.get(key, []), value]))
-                        for key, value in extra_metrics.items()
-                    }
                 if log_row:
-                    # The log row averages this period: the entries so far plus this one.
+                    extra_keys = extra_aggregate.keys() | extra_metrics.keys()
+                    reads.extra_aggregate = {
+                        key: host(
+                            torch.stack(
+                                [
+                                    *extra_aggregate.get(key, []),
+                                    *([extra_metrics[key]] if key in extra_metrics else []),
+                                ]
+                            )
+                        )
+                        for key in extra_keys
+                    }
+                    # The log row averages actual updates, not no-update placeholders.
                     reads.aggregate = host(
                         torch.stack(
                             [
                                 (
                                     torch.cat((torch.stack(aggregate[key]), metric.reshape(1)))
+                                    if aggregate[key] and updated
+                                    else torch.stack(aggregate[key])
                                     if aggregate[key]
                                     else metric.reshape(1)
                                 )
@@ -2415,6 +2430,8 @@ class SuperMimicLearner:
                         collect_time=pending.collect_time,
                         learn_time=pending.learn_time,
                         iteration_time=iteration_time,
+                        wm_time=pending.wm_time,
+                        pi_time=pending.pi_time,
                         period=period,
                     )
                 )
@@ -2462,12 +2479,14 @@ class SuperMimicLearner:
                 for _ in range(config.wm_batches * update_count):
                     wm_loss, wm_error = self.wm_update()
                     wm_finite &= torch.isfinite(torch.stack((wm_loss, wm_error)))
+                policy_phase_start = time.time()
                 policy_updated = update_count > 0 and iteration >= config.wm_only_iterations
                 extra_metrics: dict[str, torch.Tensor] = {}
                 zero = torch.zeros((), device=self.device)
                 policy_loss = value_loss = imagined_reward = grad_norm = survival = zero
                 if policy_updated:
                     for _ in range(update_count):
+                        current_extra_metrics: dict[str, torch.Tensor] = {}
                         (
                             policy_loss,
                             value_loss,
@@ -2477,22 +2496,24 @@ class SuperMimicLearner:
                         ) = self.policy_update()
                         if self._actor_auxiliary_stats is not None:
                             for name, value in self._actor_auxiliary_stats().items():
-                                if name in METRIC_NAMES or name in extra_metrics:
+                                if name in METRIC_NAMES or name in current_extra_metrics:
                                     raise ValueError(f"duplicate actor auxiliary metric {name!r}")
                                 if not isinstance(value, torch.Tensor):
                                     raise TypeError(
                                         f"actor auxiliary metric {name!r} must be a tensor"
                                     )
-                                extra_metrics[name] = value.detach().mean()
+                                current_extra_metrics[name] = value.detach().mean()
                         for update in self._extra_updates:
                             for name, value in update().items():
-                                if name in METRIC_NAMES or name in extra_metrics:
+                                if name in METRIC_NAMES or name in current_extra_metrics:
                                     raise ValueError(f"duplicate extra-update metric {name!r}")
                                 if not isinstance(value, torch.Tensor) or value.ndim != 0:
                                     raise TypeError(
                                         f"extra-update metric {name!r} must be a scalar tensor"
                                     )
-                                extra_metrics[name] = value
+                                current_extra_metrics[name] = value
+                        extra_metrics = current_extra_metrics
+                learning_finished = time.time()
                 self.iteration = iteration + 1
                 # Stage this iteration's host reads right behind its train phase: nothing
                 # else has been issued since, so the copies, and the event after them, only
@@ -2508,11 +2529,12 @@ class SuperMimicLearner:
                     survival,
                 )
                 log_row = self.iteration % run.log_every == 0
-                reads = stage(metrics, extra_metrics, wm_finite, log_row)
-                for key, metric in zip(_AGGREGATE_KEYS, metrics, strict=True):
-                    aggregate[key].append(metric)
-                for key, metric in extra_metrics.items():
-                    extra_aggregate.setdefault(key, []).append(metric)
+                reads = stage(metrics, extra_metrics, wm_finite, log_row, update_count > 0)
+                if update_count > 0:
+                    for key, metric in zip(_AGGREGATE_KEYS, metrics, strict=True):
+                        aggregate[key].append(metric)
+                    for key, metric in extra_metrics.items():
+                        extra_aggregate.setdefault(key, []).append(metric)
                 if log_row:
                     aggregate = {key: [] for key in _AGGREGATE_KEYS}
                     extra_aggregate = {}
@@ -2523,7 +2545,9 @@ class SuperMimicLearner:
                     sim_steps=self.sim_steps,
                     learning_rate=learning_rate,
                     collect_time=train_phase_start - iteration_start,
-                    learn_time=time.time() - train_phase_start,
+                    learn_time=learning_finished - train_phase_start,
+                    wm_time=policy_phase_start - train_phase_start,
+                    pi_time=learning_finished - policy_phase_start,
                     policy_updated=policy_updated,
                     exam_fail_ema=self._exam_fail_ema,
                     reads=reads,

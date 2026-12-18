@@ -6,8 +6,8 @@ import math
 
 import pytest
 import torch
-
 from tests.fakes import FakeEnv, eager_config, make_learner
+
 from unisupermimic import FloatingBaseCodec, WorldModel
 from unisupermimic.contracts.codec import FloatingBaseState, flatten_state
 from unisupermimic.contracts.geometry import matvec, so3_exp

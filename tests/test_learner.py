@@ -930,8 +930,14 @@ def test_margin_fail_ema_is_logged_to_tensorboard(tmp_path) -> None:
 
 
 def test_collect_once_per_iteration_matches_fractional_update_schedule(tmp_path) -> None:
+    class ExtraMdp(FakeMdp):
+        def extra_updates(self):
+            return (lambda: {"task_metric": torch.tensor(2.0)},)
+
+    env = FakeEnv()
+    env.mdp = ExtraMdp()
     learner = SuperMimicLearner(
-        FakeEnv(), make_config(utd=0.4, collect_once_per_iteration=True), tmp_path
+        env, make_config(utd=0.4, collect_once_per_iteration=True), tmp_path
     )
     reports = []
 
@@ -945,10 +951,32 @@ def test_collect_once_per_iteration_matches_fractional_update_schedule(tmp_path)
         def on_iteration(self, report) -> None:
             reports.append(report)
 
-    learner.train(run=make_run(iterations=6, checkpoint_every=100), sink=Recorder())
+    learner.train(run=make_run(iterations=6, log_every=5, checkpoint_every=100), sink=Recorder())
 
-    assert [report.collect_steps for report in reports] == [1] * 6
-    assert [report.policy_updated for report in reports] == [True, False, False, True, False, True]
+    assert [report.collect_steps for report in reports[:6]] == [1] * 6
+    assert [report.policy_updated for report in reports[:6]] == [
+        True,
+        False,
+        False,
+        True,
+        False,
+        True,
+    ]
+    period = reports[4].period
+    assert period.metric_means["task_metric"] == pytest.approx(2.0)
+    assert period.metric_means["wm_loss"] == pytest.approx(
+        (reports[0].metrics["wm_loss"] + reports[3].metrics["wm_loss"]) / 2
+    )
+
+    multiple_env = FakeEnv()
+    multiple_env.mdp = ExtraMdp()
+    multiple = SuperMimicLearner(
+        multiple_env,
+        make_config(utd=2.0, collect_once_per_iteration=True),
+        tmp_path / "multiple",
+    )
+    multiple.train(run=make_run(iterations=2, checkpoint_every=100), sink=Recorder())
+    assert [report.policy_updated for report in reports[6:]] == [True, True]
 
 
 def test_close_releases_the_cuda_graphs_and_train_reports_the_last_period(tmp_path) -> None:

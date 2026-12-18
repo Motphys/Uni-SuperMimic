@@ -23,6 +23,7 @@ from unisupermimic_g1.visual.mdp import (
     SENSOR_POSE_DIM,
     TERRAIN_PROBE_DIM,
     VISION_GOAL_DIM,
+    UniRayDepthAdapter,
     VisualMDP,
     select_lagged_pose,
 )
@@ -37,6 +38,7 @@ class _Kin:
 
 class _Motion:
     def __init__(self, frames: int = 64) -> None:
+        self.calls = 0
         self.command = torch.zeros(frames, COMMAND_DIM)
         self.command[:, 0] = 1.0
         self.command[torch.arange(frames), torch.arange(frames) % COMMAND_DIM] = 1.0
@@ -51,6 +53,7 @@ class _Motion:
         root_pos: torch.Tensor,
         root_quat: torch.Tensor,
     ) -> torch.Tensor:
+        self.calls += 1
         assert root_pos.shape == (frames.shape[0], 3)
         assert root_quat.shape == (frames.shape[0], 4)
         return frames.float()[:, None].expand(-1, GOAL_DIM)
@@ -85,12 +88,16 @@ class _Camera:
 
 
 class _Probe:
+    def __init__(self) -> None:
+        self.calls = 0
+
     def __call__(
         self,
         aux_state: torch.Tensor,
         joint_pos: torch.Tensor,
         terrain_ids: torch.Tensor,
     ) -> torch.Tensor:
+        self.calls += 1
         assert joint_pos.shape == (aux_state.shape[0], NUM_J)
         return terrain_ids.float()[:, None].expand(-1, TERRAIN_PROBE_DIM)
 
@@ -200,6 +207,25 @@ def test_wm_and_critic_append_probes_and_motion_goal() -> None:
     assert torch.equal(critic[:, 71 : 71 + GOAL_DIM], mdp._motion_goal(state, aux["f"]))
 
 
+def test_normalizer_inputs_skip_probes_and_imagination_reuses_motion_goal() -> None:
+    mdp, _ = _mdp()
+    state = _state(4)
+    aux = _aux(torch.tensor([0, 1, 2, 3]))
+    context = torch.ones(4, 33)
+    action = torch.zeros(4, NUM_J)
+
+    normalizer = mdp.wm_normalizer_features(state, action, context, aux)
+    assert normalizer.shape == (4, mdp.codec.feature_dim + NUM_J)
+    assert mdp.terrain_probe.calls == 0
+
+    mdp.goal(state, aux)
+    cached = aux["_motion_goal"]
+    mdp.wm_features(state, action, context, aux)
+    mdp.critic_features(state, aux, context)
+    assert mdp.motion.calls == 1
+    torch.testing.assert_close(mdp.last_critic_features[:, 71 : 71 + GOAL_DIM], cached)
+
+
 def test_real_observation_bias_supports_batched_replay_history() -> None:
     mdp, _ = _mdp()
     state = _state(2)
@@ -232,6 +258,29 @@ def test_wm_window_recomputes_its_own_motion_goal_after_actor_goal() -> None:
 
     expected = mdp._motion_goal(state, aux["f"])
     torch.testing.assert_close(mdp.last_critic_features[:, 71 : 71 + GOAL_DIM], expected)
+
+
+def test_uniray_adapter_updates_inference_geometry_without_version_counter() -> None:
+    class Camera:
+        def __init__(self) -> None:
+            self.updates = []
+
+        def __call__(self, body_pos, body_quat, boxes, noise, *, update_geometry):
+            self.updates.append(update_geometry)
+            return torch.zeros(boxes.shape[0], DEPTH_DIM)
+
+    adapter = object.__new__(UniRayDepthAdapter)
+    camera = Camera()
+    adapter._cameras = {2: camera}
+    adapter._terrain_versions = {}
+    adapter.motion = SimpleNamespace(terrain_table=torch.zeros(4, 1, 10))
+    adapter.body_pose = lambda state, joints: (state, joints)
+    with torch.inference_mode():
+        terrain = torch.tensor([0, 1])
+        adapter(torch.zeros(2, 7), torch.zeros(2, NUM_J), terrain, torch.zeros(2, 7))
+        adapter(torch.zeros(2, 7), torch.zeros(2, NUM_J), terrain, torch.zeros(2, 7))
+
+    assert camera.updates == [True, True]
 
 
 def test_termination_adds_strict_three_dimensional_distance() -> None:
@@ -381,6 +430,7 @@ def test_reset_syncs_sixteen_public_box_entities_and_visual_aux() -> None:
         assert ids.tolist() == [1]
         assert torch.equal(size, boxes[3, slot, 7:10].unsqueeze(0).unsqueeze(0) * 0.5)
         poses, _ = entity.poses[0]
+        assert isinstance(poses, torch.Tensor)
         expected = boxes[3, slot, :7].clone()
         expected[:3] += torch.tensor([100.0, 200.0, 300.0])
         assert torch.allclose(torch.as_tensor(poses)[0], expected)

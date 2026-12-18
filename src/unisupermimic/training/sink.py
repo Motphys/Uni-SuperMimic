@@ -43,6 +43,8 @@ class IterationReport:
     learn_time: float
     iteration_time: float
     period: LogPeriod | None
+    wm_time: float = 0.0
+    pi_time: float = 0.0
 
 
 class TrainingSink(Protocol):

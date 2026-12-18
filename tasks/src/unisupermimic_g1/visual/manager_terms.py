@@ -347,7 +347,6 @@ class VisualCommand(SuperMimicCommand):
         half_sizes = 0.5 * boxes[..., 7:10]
         poses = boxes[..., :7].clone()
         poses[..., :3] += origins.unsqueeze(1)
-        poses_host = poses.detach().cpu().numpy()
         for slot, entity in enumerate(self._box_entities):
             entity.write_geom_size_to_sim(
                 half_sizes[:, slot].unsqueeze(1),
@@ -355,7 +354,7 @@ class VisualCommand(SuperMimicCommand):
                 term_name="supervisualmimic_boxes",
             )
             entity.write_mocap_pose_to_sim(
-                poses_host[:, slot],
+                poses[:, slot],  # pyright: ignore[reportArgumentType]
                 env_ids=ids,
                 term_name="supervisualmimic_boxes",
             )

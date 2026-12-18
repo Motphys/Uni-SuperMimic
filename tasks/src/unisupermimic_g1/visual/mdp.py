@@ -119,8 +119,11 @@ class UniRayDepthAdapter(DepthSensor):
             camera = self.camera_factory(boxes, self.body_pose.body_names)
             self._cameras[batch_size] = camera
         body_pos, body_quat = self.body_pose(aux_state, joint_pos)
-        version = (id(terrain_ids), terrain_ids._version)
-        geometry_changed = update_geometry and self._terrain_versions.get(batch_size) != version
+        inference = torch.is_inference(terrain_ids)
+        version = (id(terrain_ids), -1 if inference else terrain_ids._version)
+        geometry_changed = update_geometry and (
+            inference or self._terrain_versions.get(batch_size) != version
+        )
         self._terrain_versions[batch_size] = version
         return camera(body_pos, body_quat, boxes, episode_noise, update_geometry=geometry_changed)
 
@@ -371,6 +374,7 @@ class VisualMDP(MDP):
         on motion rows; the direction command always comes from the current frame.
         """
         motion_goal = self._motion_goal(state, aux["f"])
+        aux["_motion_goal"] = motion_goal
         return torch.cat((motion_goal, self._vision_goal(state, aux)), -1)
 
     def _probes(self, state: FloatingBaseState, aux: dict[str, torch.Tensor]) -> torch.Tensor:
@@ -379,6 +383,18 @@ class VisualMDP(MDP):
         if probes.shape[-1] != TERRAIN_PROBE_DIM:
             raise ValueError(f"terrain probe must return 192 features, got {tuple(probes.shape)}")
         return probes
+
+    def wm_normalizer_features(
+        self,
+        state: FloatingBaseState,
+        action: torch.Tensor,
+        normalized_context: torch.Tensor | None,
+        aux: dict[str, torch.Tensor],
+    ) -> torch.Tensor:
+        """Return only state/action statistics inputs, without evaluating terrain probes."""
+        processed_action = self.default_q + self.action_scale * action
+        features = super().wm_features(state, processed_action, normalized_context, aux)
+        return features[..., : self.codec.feature_dim + self.codec.action_dim]
 
     def wm_features(
         self,
@@ -390,10 +406,13 @@ class VisualMDP(MDP):
         """Use the bias-free processed action and append differentiable terrain probes."""
         processed_action = self.default_q + self.action_scale * action
         probes = self._probes(state, aux)
+        motion_goal = aux.get("_motion_goal")
+        if motion_goal is None:
+            motion_goal = self._motion_goal(state, aux["f"])
         self._last_critic_features = torch.cat(
             (
                 invariant_features(state),
-                self._motion_goal(state, aux["f"]),
+                motion_goal,
                 cast(torch.Tensor, normalized_context),
                 probes,
             ),
@@ -419,10 +438,13 @@ class VisualMDP(MDP):
         normalized_context: torch.Tensor,
     ) -> torch.Tensor:
         """Return invariant state, strided motion goal, context, and terrain probes."""
+        motion_goal = aux.get("_motion_goal")
+        if motion_goal is None:
+            motion_goal = self._motion_goal(state, aux["f"])
         return torch.cat(
             (
                 invariant_features(state),
-                self._motion_goal(state, aux["f"]),
+                motion_goal,
                 normalized_context,
                 self._probes(state, aux),
             ),
