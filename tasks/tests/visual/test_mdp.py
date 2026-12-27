@@ -42,7 +42,7 @@ class ExternalRayRenderer:
         state,
         terrain_ids,
         *,
-        env_ids,
+        env_ids=None,
         env_start=None,
         camera_noise=None,
         copy_result=True,
@@ -56,6 +56,10 @@ class ExternalRayRenderer:
             }
         )
         return torch.ones(state[0].shape[0], 58 * 87, device=terrain_ids.device)
+
+
+class ContiguousExternalRayRenderer(ExternalRayRenderer):
+    supports_contiguous_env_start = True
 
 
 class CountingProbe:
@@ -184,7 +188,7 @@ def test_goal_rejects_missing_real_ray_scan_without_external_renderer():
         mdp.goal(_state(1), aux)
 
 
-def test_goal_uses_explicit_external_ray_renderer_for_imagination(monkeypatch):
+def test_goal_keeps_legacy_renderer_fallback(monkeypatch):
     renderer = ExternalRayRenderer()
     mdp = _mdp(tracking=False, ray_renderer=renderer, motion_share=0.5)
     aux = _aux(4)
@@ -203,6 +207,18 @@ def test_goal_uses_explicit_external_ray_renderer_for_imagination(monkeypatch):
     assert terrain.tolist() == [0, 0]
     assert seen[0][:, 0].tolist() == [201.0, 300.0]
     assert seen[4][:, 0].tolist() == [201.0, 300.0]
+    assert renderer.call_options == [
+        {"env_start": None, "camera_noise_shape": None, "copy_result": True}
+    ]
+
+
+def test_goal_passes_contiguous_suffix_contract_to_capable_renderer(monkeypatch):
+    renderer = ContiguousExternalRayRenderer()
+    mdp = _mdp(tracking=False, ray_renderer=renderer, motion_share=0.5)
+    aux = _aux(4)
+    del aux["ray_distance"]
+    monkeypatch.setattr(torch, "randint", lambda *args, **kwargs: torch.tensor([3, 4]))
+    mdp.goal(_state(4), aux)
     assert renderer.call_options == [
         {"env_start": 2, "camera_noise_shape": (2, 7), "copy_result": False}
     ]

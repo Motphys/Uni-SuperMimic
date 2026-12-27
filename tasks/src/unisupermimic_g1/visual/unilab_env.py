@@ -698,7 +698,15 @@ class _RayCameraRayScan(RayScan):
 
 
 class RayCameraExternalRenderer:
-    """Trace predicted G1 and parkour poses through the bound RayScan caster."""
+    """Trace predicted G1 and parkour poses through the bound RayScan caster.
+
+    ``supports_contiguous_env_start`` is part of the renderer capability
+    contract consumed by :class:`VisualParkourMdp`.  This renderer implements
+    the fixed-capacity contiguous suffix path and therefore receives the
+    suffix-local camera noise and caster-owned result buffer.
+    """
+
+    supports_contiguous_env_start = True
 
     def __init__(self, command: Any, body_pose: G1BodyPose) -> None:
         self.command = command

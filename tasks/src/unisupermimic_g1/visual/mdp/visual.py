@@ -212,13 +212,12 @@ class VisualParkourMdp(MdpBase):
                         copy_result=False,
                     )
                 else:
+                    # Legacy renderers may only accept explicit row IDs. Do not
+                    # pass contiguous-path arguments unless they declare support.
                     vision_distance = self.ray_renderer(
                         vision_state,
                         aux["terrain_id"][vision_start:],
                         env_ids=env_ids,
-                        env_start=vision_start,
-                        camera_noise=aux["camera_noise"][vision_start:],
-                        copy_result=False,
                     )
             else:
                 vision_distance = ray_distance[vision_start:]
