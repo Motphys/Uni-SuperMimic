@@ -35,9 +35,26 @@ class SelectedDepth(DummyDepth):
 class ExternalRayRenderer:
     def __init__(self):
         self.calls = []
+        self.call_options = []
 
-    def __call__(self, state, terrain_ids, *, env_ids):
+    def __call__(
+        self,
+        state,
+        terrain_ids,
+        *,
+        env_ids,
+        env_start=None,
+        camera_noise=None,
+        copy_result=True,
+    ):
         self.calls.append((state, terrain_ids, env_ids))
+        self.call_options.append(
+            {
+                "env_start": env_start,
+                "camera_noise_shape": None if camera_noise is None else tuple(camera_noise.shape),
+                "copy_result": copy_result,
+            }
+        )
         return torch.ones(state[0].shape[0], 58 * 87, device=terrain_ids.device)
 
 
@@ -186,6 +203,9 @@ def test_goal_uses_explicit_external_ray_renderer_for_imagination(monkeypatch):
     assert terrain.tolist() == [0, 0]
     assert seen[0][:, 0].tolist() == [201.0, 300.0]
     assert seen[4][:, 0].tolist() == [201.0, 300.0]
+    assert renderer.call_options == [
+        {"env_start": 2, "camera_noise_shape": (2, 7), "copy_result": False}
+    ]
 
 
 def test_goal_routes_only_contiguous_vision_slots():

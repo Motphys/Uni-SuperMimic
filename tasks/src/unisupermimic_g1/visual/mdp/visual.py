@@ -216,6 +216,9 @@ class VisualParkourMdp(MdpBase):
                         vision_state,
                         aux["terrain_id"][vision_start:],
                         env_ids=env_ids,
+                        env_start=vision_start,
+                        camera_noise=aux["camera_noise"][vision_start:],
+                        copy_result=False,
                     )
             else:
                 vision_distance = ray_distance[vision_start:]
