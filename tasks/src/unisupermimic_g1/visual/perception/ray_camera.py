@@ -12,6 +12,7 @@ from unisupermimic.contracts.geometry import matvec, quat_to_mat
 
 from .depth_noise import DepthNoise, DepthNoiseConfig, image_offset
 
+
 @dataclass(frozen=True)
 class RayCameraDepthConfig:
     """Fixed optical-depth and normalization parameters for the policy sensor."""

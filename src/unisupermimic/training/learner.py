@@ -597,9 +597,7 @@ class SuperMimicLearner:
                 self._critic_params, lr=self._v_lr, fused=True, capturable=True
             )
         else:
-            self.opt_v = torch.optim.Adam(
-                self.critic.parameters(), lr=config.lr, fused=fused_adam
-            )
+            self.opt_v = torch.optim.Adam(self.critic.parameters(), lr=config.lr, fused=fused_adam)
         self._v_mean = torch.zeros((), device=self.device)
         self._v_std = torch.ones((), device=self.device)
         self._v_ema = 0.01

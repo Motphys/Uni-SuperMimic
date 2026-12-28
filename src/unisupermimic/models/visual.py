@@ -197,9 +197,7 @@ class MultiEncoderAE(nn.Module):
             return cast(RunningNorm, self.goal_normalizers[name])(goal)
         return goal
 
-    def forward(
-        self, obs_hist: torch.Tensor, goal: torch.Tensor | None
-    ) -> torch.Tensor:
+    def forward(self, obs_hist: torch.Tensor, goal: torch.Tensor | None) -> torch.Tensor:
         """Route a concatenated goal tensor through task encoders and the shared decoder."""
         if goal is None:
             raise ValueError("MultiEncoderAE requires a goal tensor")
@@ -273,9 +271,7 @@ class MultiEncoderAE(nn.Module):
         return {} if self._aux_loss.numel() == 0 else {"bc_loss": self._aux_loss.mean().detach()}
 
     @torch.no_grad()
-    def update_normalizers(
-        self, obs_hist: torch.Tensor, goal: torch.Tensor | None
-    ) -> None:
+    def update_normalizers(self, obs_hist: torch.Tensor, goal: torch.Tensor | None) -> None:
         """Update observation and active normalized-goal statistics from real data."""
         latest_obs = obs_hist if obs_hist.ndim == 2 else obs_hist[:, -1]
         self.obs_normalizer.update(latest_obs)

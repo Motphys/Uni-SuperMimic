@@ -843,7 +843,9 @@ class RayCameraExternalRenderer:
         row_slice = slice(env_start, env_start + batch) if env_start is not None else None
         if camera_noise is not None and row_slice is None:
             raise ValueError("camera_noise requires a contiguous env_start range")
-        if camera_noise is not None and (camera_noise.shape != (batch, 7) or camera_noise.device != state[0].device):
+        if camera_noise is not None and (
+            camera_noise.shape != (batch, 7) or camera_noise.device != state[0].device
+        ):
             raise ValueError("camera_noise must have shape (batch, 7) on the renderer device")
         if terrain_ids.shape != (batch,):
             raise ValueError(f"terrain_ids must have shape ({batch},), got {terrain_ids.shape}")
@@ -947,9 +949,7 @@ class RayCameraExternalRenderer:
             raise RuntimeError("RayScan visual command is not bound")
         full_camera_noise = command.camera_noise
         origins, directions = full_origins[row_slice], full_directions[row_slice]
-        subset_pose = PoseTensorView(
-            pose.body_names, pose.pos_w[row_slice], pose.quat_w[row_slice]
-        )
+        subset_pose = PoseTensorView(pose.body_names, pose.pos_w[row_slice], pose.quat_w[row_slice])
         if camera_noise is None:
             camera_noise = full_camera_noise[row_slice]
         try:

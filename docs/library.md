@@ -92,7 +92,7 @@ codec and a reward:
 ```python
 class RetargetMdp(MdpBase):
     def __init__(self) -> None:
-        self.codec = MyCodec()          # one tensor state, increments are differences
+        self.codec = MyCodec()  # one tensor state, increments are differences
 
     def reward(self, state, aux, action, previous_action):
         return torch.exp(-(state[:, :4] - action).square().mean(-1))
@@ -225,9 +225,17 @@ decoder over the history alone. A task with another input layout injects its
 own actor: any `nn.Module` with
 
 ```python
-def forward(self, obs_hist: torch.Tensor, goal: torch.Tensor | None) -> torch.Tensor: ...   # (batch, hist, obs) -> (batch, action_dim)
-def update_normalizers(self, obs: torch.Tensor, goal: torch.Tensor | None) -> None: ...   # optional: real collected data, once per step
-muon_modules: tuple[nn.Module, ...]   # optional: the submodules whose hidden Linear weights Muon takes
+def forward(
+    self, obs_hist: torch.Tensor, goal: torch.Tensor | None
+) -> torch.Tensor: ...  # (batch, hist, obs) -> (batch, action_dim)
+def update_normalizers(
+    self, obs: torch.Tensor, goal: torch.Tensor | None
+) -> None: ...  # optional: real collected data, once per step
+
+
+muon_modules: tuple[
+    nn.Module, ...
+]  # optional: the submodules whose hidden Linear weights Muon takes
 ```
 
 The forward runs inside captured graphs during collection and imagination:
@@ -253,9 +261,11 @@ latent-BC branch reuse the policy embedding when a concatenated goal inherits
 from unisupermimic import DepthEncoder, MultiEncoderAE, VisualTaskSpec
 from unisupermimic.models.visual import build_mlp
 
+
 def build_motion_encoder(obs_dim, history_length, hidden, latent_dim):
     del obs_dim, history_length
     return build_mlp(motion_goal_dim, hidden, latent_dim)
+
 
 def build_depth_encoder(obs_dim, history_length, hidden, latent_dim):
     return DepthEncoder(
@@ -266,6 +276,7 @@ def build_depth_encoder(obs_dim, history_length, hidden, latent_dim):
         hidden_dims=hidden,
         latent_dim=latent_dim,
     )
+
 
 actor = MultiEncoderAE(
     obs_dim=mdp.obs_dim,
@@ -334,7 +345,7 @@ and run-to-run learning are noisy.
 ```python
 learner = SuperMimicLearner(env, SuperMimicConfig(...), "runs/track", seed=0)
 summary = learner.train(
-    resume=None,                       # or a path written by save()
+    resume=None,  # or a path written by save()
     run=RunConfig(iterations=8000, log_every=50, checkpoint_every=2000),
     sink=SuperMimicLogger(env_name="G1", num_envs=env.num_envs, log_dir="runs/track"),
 )

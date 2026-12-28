@@ -57,21 +57,34 @@ pip install "unisupermimic[tensorboard]"     # 再加上参考的训练日志 si
 库也提供基于深度图的 SuperVisualMimic actor 组件（`DepthEncoder`、`VisualTaskSpec` 和 `MultiEncoderAE`）。下游视觉任务提供相机观测、目标布局和环境适配器；G1 应用提供对应的任务侧 actor 工厂。
 
 ```python
-from unisupermimic import FloatingBaseCodec, RunConfig, SuperMimicConfig, SuperMimicLearner, SuperMimicLogger
+from unisupermimic import (
+    FloatingBaseCodec,
+    RunConfig,
+    SuperMimicConfig,
+    SuperMimicLearner,
+    SuperMimicLogger,
+)
 from unisupermimic.contracts import MdpBase
+
 
 class TrackingMdp(MdpBase):  # 任务的可微头，定义在浮基状态上
     uses_previous_action = True
+
     def __init__(self):
         self.codec = FloatingBaseCodec(num_joints=29, structured=True)
         ...
+
     def reward(self, state, aux, action, previous_action): ...
     def soft_termination(self, state, aux): ...
+
 
 # env：任意批量化张量环境（UniLab 的直接用；mjlab 或自己的经适配器），
 #      发布 info["supermimic_state"] 与 info["supermimic"]
 learner = SuperMimicLearner(env, SuperMimicConfig(horizon=32, pi_ema=0.995), "runs/track", seed=0)
-learner.train(run=RunConfig(iterations=8000), sink=SuperMimicLogger(env_name="G1", num_envs=env.num_envs, log_dir="runs/track"))
+learner.train(
+    run=RunConfig(iterations=8000),
+    sink=SuperMimicLogger(env_name="G1", num_envs=env.num_envs, log_dir="runs/track"),
+)
 policy = learner.pi_avg.module  # 部署用的（EMA）策略；codec 与 MDP 负责回放它
 ```
 

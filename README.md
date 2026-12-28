@@ -60,21 +60,34 @@ task provides its camera observations, goal layout and environment adapter;
 the G1 application supplies one task-specific actor factory.
 
 ```python
-from unisupermimic import FloatingBaseCodec, RunConfig, SuperMimicConfig, SuperMimicLearner, SuperMimicLogger
+from unisupermimic import (
+    FloatingBaseCodec,
+    RunConfig,
+    SuperMimicConfig,
+    SuperMimicLearner,
+    SuperMimicLogger,
+)
 from unisupermimic.contracts import MdpBase
+
 
 class TrackingMdp(MdpBase):  # the task's differentiable heads over a floating-base state
     uses_previous_action = True
+
     def __init__(self):
         self.codec = FloatingBaseCodec(num_joints=29, structured=True)
         ...
+
     def reward(self, state, aux, action, previous_action): ...
     def soft_termination(self, state, aux): ...
+
 
 # env: any batched tensor env (a UniLab one as is, mjlab or your own through an adapter)
 #      publishing info["supermimic_state"] and info["supermimic"]
 learner = SuperMimicLearner(env, SuperMimicConfig(horizon=32, pi_ema=0.995), "runs/track", seed=0)
-learner.train(run=RunConfig(iterations=8000), sink=SuperMimicLogger(env_name="G1", num_envs=env.num_envs, log_dir="runs/track"))
+learner.train(
+    run=RunConfig(iterations=8000),
+    sink=SuperMimicLogger(env_name="G1", num_envs=env.num_envs, log_dir="runs/track"),
+)
 policy = learner.pi_avg.module  # the deployed (EMA) policy; the codec and MDP replay it
 ```
 

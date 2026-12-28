@@ -46,12 +46,16 @@ def test_visual_algorithm_uses_effective_window_in_learner_contract():
 
 def test_official_iteration_budget_uses_one_vector_step_per_iteration():
     assert DEFAULT_PARKOUR16_ITERATIONS == 100_001
-    assert vector_steps_for_iterations(
-        DEFAULT_PARKOUR16_ITERATIONS, 0.4, collect_once_per_iteration=True
-    ) == DEFAULT_PARKOUR16_ITERATIONS
-    assert scheduled_update_count(
-        DEFAULT_PARKOUR16_ITERATIONS, 0.4, collect_once_per_iteration=True
-    ) == 40_001
+    assert (
+        vector_steps_for_iterations(
+            DEFAULT_PARKOUR16_ITERATIONS, 0.4, collect_once_per_iteration=True
+        )
+        == DEFAULT_PARKOUR16_ITERATIONS
+    )
+    assert (
+        scheduled_update_count(DEFAULT_PARKOUR16_ITERATIONS, 0.4, collect_once_per_iteration=True)
+        == 40_001
+    )
 
 
 def test_vector_step_accounting_matches_fractional_accumulator():

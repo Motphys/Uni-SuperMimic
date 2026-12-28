@@ -94,8 +94,10 @@ class G1BodyPose:
         self, aux_state: torch.Tensor, joint_pos: torch.Tensor
     ) -> tuple[torch.Tensor, torch.Tensor]:
         positions = aux_state[..., :3].unsqueeze(1).expand(-1, self._pose_body_count, -1)
-        rotations = torch.nn.functional.normalize(aux_state[..., 3:7], dim=-1).unsqueeze(1).expand(
-            -1, self._pose_body_count, -1
+        rotations = (
+            torch.nn.functional.normalize(aux_state[..., 3:7], dim=-1)
+            .unsqueeze(1)
+            .expand(-1, self._pose_body_count, -1)
         )
         for step in range(self._pose_depth):
             positions = positions + _quat_rotate(rotations, self._pose_off_pos[step].unsqueeze(0))

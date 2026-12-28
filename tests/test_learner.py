@@ -1036,7 +1036,9 @@ def test_close_releases_the_cuda_graphs_and_train_reports_the_last_period(tmp_pa
         learner.train()
 
 
-def test_official_fractional_schedule_collects_each_iteration_and_updates_by_ratio(tmp_path) -> None:
+def test_official_fractional_schedule_collects_each_iteration_and_updates_by_ratio(
+    tmp_path,
+) -> None:
     env = FakeEnv()
     config = make_config(utd=0.4, wm_window=8, collect_once_per_iteration=True)
     learner = SuperMimicLearner(env, config, tmp_path)

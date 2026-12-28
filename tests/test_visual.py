@@ -83,9 +83,7 @@ def test_multiencoder_routes_slots_updates_normalizers_and_exposes_muon_modules(
     actor.update_normalizers(history, goal)
 
     assert actor.obs_normalizer.count.item() == 4
-    torch.testing.assert_close(
-        actor.goal_normalizers["motion"].count, torch.tensor(2.0)
-    )
+    torch.testing.assert_close(actor.goal_normalizers["motion"].count, torch.tensor(2.0))
 
     actor.set_slot_mix({"motion": 0.0, "vision": 1.0})
     assert actor.slot_ranges(4) == [(0, 0), (0, 4)]

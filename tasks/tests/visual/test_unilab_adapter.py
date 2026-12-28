@@ -69,9 +69,7 @@ def test_box_writer_uses_fixed_width_mask_without_selected_row_writes():
     assert entity.poses is None
     assert entity.masked_sizes[0] is reset_mask
     assert entity.masked_poses[0] is reset_mask
-    torch.testing.assert_close(
-        entity.masked_sizes[1], torch.tensor([[[1.0, 2.0, 3.0]]] * 4)
-    )
+    torch.testing.assert_close(entity.masked_sizes[1], torch.tensor([[[1.0, 2.0, 3.0]]] * 4))
     torch.testing.assert_close(entity.masked_poses[1][:, :3], origins)
 
 

@@ -92,9 +92,7 @@ def test_factory_reuses_embedding_when_goal_is_packed_with_differentiable_motion
     vision = cast(DepthEncoder, actor.encoders["vision"])
     embed_calls = 0
 
-    def count_cnn_forward(
-        _module: nn.Module, _inputs: tuple[object, ...], _output: object
-    ) -> None:
+    def count_cnn_forward(_module: nn.Module, _inputs: tuple[object, ...], _output: object) -> None:
         nonlocal embed_calls
         embed_calls += 1
 
