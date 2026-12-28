@@ -112,11 +112,84 @@ def test_robot_constants_and_kinematics(library) -> None:
     offset = torch.tensor([0.01, 0.02, -0.03])
     expected_p = position[0] + 29 * offset
     expected_v = linear_velocity[0] + torch.cross(angular_velocity[0], 29 * offset, dim=0)
+    pose_p, pose_R = kin.poses(position, rotation, zeros, all_bodies=True)
+    torch.testing.assert_close(pose_p, body_p, rtol=0.0, atol=0.0)
+    torch.testing.assert_close(pose_R, body_R, rtol=0.0, atol=0.0)
     assert body_p.shape == (1, 30, 3)
     torch.testing.assert_close(body_p[0, -1], expected_p)
     torch.testing.assert_close(body_v[0, -1], expected_v)
     torch.testing.assert_close(body_R, torch.eye(3).expand(1, 30, 3, 3))
     torch.testing.assert_close(body_w, angular_velocity.expand(1, 30, 3))
+
+
+def test_pose_only_kinematics_matches_pose_gradients(library) -> None:
+    kin, _, _ = library
+    torch.manual_seed(7)
+    position = torch.randn(2, 3, requires_grad=True)
+    rotation = torch.eye(3).expand(2, -1, -1).clone().requires_grad_()
+    joints = torch.randn(2, 29, requires_grad=True)
+    zeros3 = torch.zeros(2, 3)
+    zeros29 = torch.zeros(2, 29)
+
+    pose = kin.poses(position, rotation, joints, all_bodies=True)
+    sum(value.square().sum() for value in pose).backward()
+    pose_grads = tuple(value.grad.clone() for value in (position, rotation, joints))
+    position.grad = rotation.grad = joints.grad = None
+    full = kin.forward(
+        position,
+        rotation,
+        zeros3,
+        zeros3,
+        joints,
+        zeros29,
+        all_bodies=True,
+    )[:2]
+    sum(value.square().sum() for value in full).backward()
+
+    for actual, expected in zip(pose, full, strict=True):
+        torch.testing.assert_close(actual, expected, rtol=0.0, atol=0.0)
+    for actual, expected in zip(
+        pose_grads, (position.grad, rotation.grad, joints.grad), strict=True
+    ):
+        torch.testing.assert_close(actual, expected, rtol=0.0, atol=0.0)
+
+
+def test_selected_pose_kinematics_matches_full_pose_gradients(library) -> None:
+    kin, _, _ = library
+    torch.manual_seed(9)
+    position = torch.randn(2, 3, requires_grad=True)
+    rotation = torch.eye(3).expand(2, -1, -1).clone().requires_grad_()
+    joints = torch.randn(2, 29, requires_grad=True)
+    indices = (0, 6, 12, 6)
+
+    selected = kin.poses_selected(position, rotation, joints, indices)
+    sum(value.square().sum() for value in selected).backward()
+    selected_grads = tuple(value.grad.clone() for value in (position, rotation, joints))
+    position.grad = rotation.grad = joints.grad = None
+    full = kin.poses(position, rotation, joints, all_bodies=True)
+    expected = (full[0][:, indices], full[1][:, indices])
+    sum(value.square().sum() for value in expected).backward()
+
+    for actual, reference in zip(selected, expected, strict=True):
+        torch.testing.assert_close(actual, reference, rtol=0.0, atol=0.0)
+    for actual, reference in zip(
+        selected_grads, (position.grad, rotation.grad, joints.grad), strict=True
+    ):
+        torch.testing.assert_close(actual, reference, rtol=0.0, atol=0.0)
+
+
+def test_selected_pose_kinematics_preserves_empty_selection(library) -> None:
+    kin, _, _ = library
+    position = torch.randn(2, 3, requires_grad=True)
+    rotation = torch.eye(3).expand(2, -1, -1).clone().requires_grad_()
+    joints = torch.randn(2, 29, requires_grad=True)
+    selected_position, selected_rotation = kin.poses_selected(position, rotation, joints, ())
+    assert selected_position.shape == (2, 0, 3)
+    assert selected_rotation.shape == (2, 0, 3, 3)
+    (selected_position.sum() + selected_rotation.sum()).backward()
+    torch.testing.assert_close(position.grad, torch.zeros_like(position))
+    torch.testing.assert_close(rotation.grad, torch.zeros_like(rotation))
+    torch.testing.assert_close(joints.grad, torch.zeros_like(joints))
 
 
 def test_motion_resampling_fk_and_bins(library) -> None:

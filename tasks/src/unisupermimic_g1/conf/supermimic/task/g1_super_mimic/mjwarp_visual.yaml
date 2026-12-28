@@ -1,0 +1,70 @@
+# @package _global_
+defaults:
+  - /task/g1_super_mimic/base
+  - _self_
+
+training:
+  task_name: VisualParkourG1
+  sim_backend: mjwarp
+
+algo:
+  algo: supermimic
+  algo_log_name: visual_parkour
+  policy_type: visual_parkour
+  num_envs: 4096
+  iterations: 90001
+  buffer_steps: 1000
+  utd: 0.4
+  collect_once_per_iteration: true
+  z_dim: 32
+  wm_hidden: [2048, 2048, 2048]
+  policy_hidden: [2048, 1024, 512, 256]
+  critic_hidden: [256, 128]
+  wm_window: 8
+  wm_batches: 10
+  wm_batch: 2048
+  pi_batch: 4096
+  lr: 2.0e-4
+  lr_schedule: constant
+  pi_opt: muon
+  wm_opt: muon
+  no_sync: true
+  gamma: 0.99
+  lam: 0.95
+  critic_update: graph
+  action_noise_std: 0.1
+  action_clip: null
+  normalize_values: false
+  amp: none
+  compile: true
+  wm_graph: true
+  policy_graph: true
+  optimizer_graph: true
+  collect_graph: true
+  stats_on_device: true
+  depth_feature_dim: 128
+  latent_bc_weight: 0.1
+  replay_ratio: 16.0
+  ckpt_every: 5000
+  log_every: 10
+
+env:
+  # Dynamic geometry now stays device-resident inside the fixed-shape reset
+  # transaction, so the formal visual task can capture and replay autoreset.
+  autoreset_cuda_graph: true
+  scene:
+    model_file: tasks/src/unisupermimic_g1/assets/robots/g1/scene_parkour_g1_boxes.xml
+  commands:
+    motion:
+      _target_: unisupermimic_g1.visual.unilab_env.VisualParkourCommandCfg
+      mjcf_path: tasks/src/unisupermimic_g1/assets/robots/g1/parkour_g1.xml
+      motion_files: [data/parkour16/parkour16_g1_train.pt]
+      terrain_dir: data/parkour16/php_stage6_split/train
+      eval_mode: false
+      compile: false
+      goal_frames: 1
+      history_length: 10
+      context_dim: 33
+      reset_noise: true
+      write_geom_sizes: true
+      use_mocap: true

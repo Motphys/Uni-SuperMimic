@@ -21,6 +21,7 @@ from tests.fakes import (
     STATE_KEY,
     ExamFakeEnv,
     FakeEnv,
+    FakeMdp,
     LinearActor,
     MarginFakeEnv,
     make_config,
@@ -202,6 +203,63 @@ def test_env_records_are_validated_against_the_contract(tmp_path) -> None:
     )
     assert not hasattr(linear.actor, "update_normalizers")
     linear.collect(2)
+
+
+@pytest.mark.parametrize("imag_checkpoint", [False, True])
+def test_policy_objective_accumulates_actor_auxiliary_loss_over_horizon(
+    tmp_path, imag_checkpoint
+) -> None:
+    class AuxiliaryActor(LinearActor):
+        def __init__(self, value: float) -> None:
+            super().__init__()
+            self.value = value
+            self._auxiliary = torch.zeros(0)
+
+        def forward(self, obs_hist, goal):
+            output = super().forward(obs_hist, goal)
+            self._auxiliary = output.new_full((output.shape[0],), self.value)
+            return output
+
+        def auxiliary_loss(self):
+            return self._auxiliary
+
+        def auxiliary_stats(self):
+            return {"actor_bc": self._auxiliary.mean().detach()}
+
+    config = make_config(pi_opt="adam", no_critic=True, imag_checkpoint=imag_checkpoint)
+    actor = LinearActor()
+    auxiliary_actor = AuxiliaryActor(0.25)
+    auxiliary_actor.load_state_dict(actor.state_dict())
+    baseline = SuperMimicLearner(FakeEnv(), config, tmp_path / "baseline", actor=actor, seed=SEED)
+    with_auxiliary = SuperMimicLearner(
+        FakeEnv(), config, tmp_path / "auxiliary", actor=auxiliary_actor, seed=SEED
+    )
+    baseline.collect(3)
+    with_auxiliary.collect(3)
+    start, history = baseline._sample_valid_starts(config.pi_batch)
+
+    def policy_loss(learner):
+        context = start.get("xi")
+        normalized_context = None if context is None else learner.mdp.normalize_context(context)
+        return learner._pi_loss_grads(
+            start,
+            history,
+            normalized_context,
+            learner._v_mean,
+            learner._v_std,
+            set_to_none=True,
+            capturable=False,
+        )[0].detach()
+
+    baseline_loss = policy_loss(baseline)
+    auxiliary_loss = policy_loss(with_auxiliary)
+    torch.testing.assert_close(
+        auxiliary_loss - baseline_loss,
+        torch.tensor(config.horizon * auxiliary_actor.value),
+    )
+    torch.testing.assert_close(
+        with_auxiliary._actor_extra_metrics()["actor_bc"], torch.tensor(0.25)
+    )
 
 
 def test_collect_and_updates_run_on_cpu(tmp_path) -> None:
@@ -584,6 +642,33 @@ def test_tensorboard_backend_logs_real_metric_names(tmp_path) -> None:
     assert expected <= tags
 
 
+def test_tensorboard_logs_actor_auxiliary_metrics(tmp_path) -> None:
+    class AuxiliaryActor(LinearActor):
+        def __init__(self) -> None:
+            super().__init__()
+            self._auxiliary = torch.zeros(0)
+
+        def forward(self, obs_hist, goal):
+            output = super().forward(obs_hist, goal)
+            self._auxiliary = output.new_full((output.shape[0],), 0.25)
+            return output
+
+        def auxiliary_loss(self):
+            return self._auxiliary
+
+        def auxiliary_stats(self):
+            return {"actor_bc": self._auxiliary.mean().detach()}
+
+    learner = SuperMimicLearner(
+        FakeEnv(), make_config(pi_opt="adam"), tmp_path, actor=AuxiliaryActor()
+    )
+    learner.train(run=make_run(), sink=_quiet_logger(tmp_path, tensorboard=True))
+
+    accumulator = EventAccumulator(str(tmp_path))
+    accumulator.Reload()
+    assert "Auxiliary/actor_bc" in set(accumulator.Tags()["scalars"])
+
+
 def test_the_default_sink_writes_nothing(tmp_path) -> None:
     learner = SuperMimicLearner(FakeEnv(), make_config(), tmp_path)
     learner.train(run=make_run(iterations=2, checkpoint_every=100))
@@ -951,6 +1036,35 @@ def test_close_releases_the_cuda_graphs_and_train_reports_the_last_period(tmp_pa
         learner.train()
 
 
+def test_official_fractional_schedule_collects_each_iteration_and_updates_by_ratio(
+    tmp_path,
+) -> None:
+    env = FakeEnv()
+    config = make_config(utd=0.4, wm_window=8, collect_once_per_iteration=True)
+    learner = SuperMimicLearner(env, config, tmp_path)
+    wm_calls = 0
+    policy_calls = 0
+    wm_update = learner.wm_update
+    policy_update = learner.policy_update
+
+    def count_wm_update():
+        nonlocal wm_calls
+        wm_calls += 1
+        return wm_update()
+
+    def count_policy_update():
+        nonlocal policy_calls
+        policy_calls += 1
+        return policy_update()
+
+    learner.wm_update = count_wm_update
+    learner.policy_update = count_policy_update
+    learner.train(run=make_run(iterations=10, checkpoint_every=100))
+
+    assert learner.sim_steps == 10 * env.num_envs
+    assert wm_calls == policy_calls == 1
+
+
 def _joint_spec():
     return {
         "policy": {"name": "joint", "version": 1, "config": {"dim": 8, "heads": 2, "ff_dim": 16}}
@@ -1033,3 +1147,67 @@ def test_checkpoint_can_omit_replay_and_reject_a_different_recipe(tmp_path) -> N
     )
     with pytest.raises(ValueError, match="different algo.pi_batch"):
         changed.load_state_dict(state)
+
+
+class _PerStepFeatureMdp(FakeMdp):
+    reward_per_step = True
+    critic_features_per_step = True
+
+    def wm_features(self, state, action, normalized_context, aux):
+        features = super().wm_features(state, action, normalized_context, aux)
+        self._last_critic_features = self.critic_features(state, aux, normalized_context)
+        return features
+
+    @property
+    def last_critic_features(self):
+        return self._last_critic_features
+
+
+@pytest.mark.parametrize(
+    ("compile", "no_critic", "reward_enabled", "reuse_enabled"),
+    [(False, False, False, False), (True, False, True, True), (True, True, True, False)],
+)
+def test_task_can_require_compile_for_per_step_heads(
+    tmp_path,
+    compile: bool,
+    no_critic: bool,
+    reward_enabled: bool,
+    reuse_enabled: bool,
+) -> None:
+    env = FakeEnv()
+    env.mdp = _PerStepFeatureMdp()
+    env.mdp.per_step_heads_require_compile = True
+    learner = SuperMimicLearner(
+        env, make_config(compile=compile, no_critic=no_critic), tmp_path / str(compile)
+    )
+    assert learner._reward_per_step is reward_enabled
+    assert learner._reuse_critic_features is reuse_enabled
+
+
+@pytest.mark.parametrize("imag_checkpoint", [False, True])
+@pytest.mark.parametrize("compile", [False, True])
+def test_per_step_reward_and_wm_critic_reuse_match_batched_policy_update(
+    tmp_path, imag_checkpoint: bool, compile: bool
+) -> None:
+    cfg = make_config(pi_opt="adam", imag_checkpoint=imag_checkpoint, compile=compile)
+    learners = []
+    for name, mdp in (("batched", FakeMdp()), ("per_step", _PerStepFeatureMdp())):
+        env = FakeEnv()
+        env.mdp = mdp
+        torch.manual_seed(7)
+        learner = SuperMimicLearner(env, cfg, tmp_path / name, actor=LinearActor())
+        torch.manual_seed(11)
+        learner.collect(8)
+        learners.append(learner)
+
+    results = []
+    for learner in learners:
+        torch.manual_seed(17)
+        results.append(learner.policy_update())
+
+    for expected, actual in zip(results[0], results[1], strict=True):
+        torch.testing.assert_close(actual, expected, rtol=1e-5, atol=1e-6)
+    _assert_same_state(learners[0], learners[1])
+    assert learners[0]._critic_step_inputs is None
+    assert learners[1]._critic_step_inputs is not None
+    assert len(learners[1]._critic_step_inputs) == cfg.horizon + 1

@@ -1,5 +1,5 @@
 # @package _global_
-# SuperMimic's analytic MDP and full world-model training contract. The same
+# SuperMimic's visual MDP and full world-model training contract. The same
 # owner is used for deterministic evaluation with commands.motion.eval_mode=true.
 env:
   seed: null

@@ -12,6 +12,7 @@ CORE_REQUIRED = {
     "unisupermimic/py.typed",
     "unisupermimic/contracts/schema.py",
     "unisupermimic/models/__init__.py",
+    "unisupermimic/models/visual.py",
     "unisupermimic/training/learner.py",
 }
 G1_REQUIRED = {

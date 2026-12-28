@@ -44,6 +44,12 @@ if TYPE_CHECKING:
         run_mlp,
     )
     from unisupermimic.models.optim import MuonAdam
+    from unisupermimic.models.visual import (
+        DepthEncoder,
+        HistoryGoalEncoder,
+        MultiEncoderAE,
+        VisualTaskSpec,
+    )
     from unisupermimic.runtime import AR1, Exploration, Gaussian, set_lr
     from unisupermimic.training.graphs import (
         CapturedUpdate,
@@ -71,7 +77,7 @@ if TYPE_CHECKING:
     from unisupermimic.training.replay import ReplayBuffer
     from unisupermimic.training.sink import IterationReport, LogPeriod, SilentSink, TrainingSink
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 
 _LAZY_ATTRS: dict[str, str] = {
     "ALGORITHM": "unisupermimic.training.learner",
@@ -81,15 +87,18 @@ _LAZY_ATTRS: dict[str, str] = {
     "CHECKPOINT_FORMAT": "unisupermimic.training.learner",
     "CapturedUpdate": "unisupermimic.training.graphs",
     "Critic": "unisupermimic.models.networks",
+    "DepthEncoder": "unisupermimic.models.visual",
     "ExamEnv": "unisupermimic.contracts.env",
     "Exploration": "unisupermimic.runtime",
     "FloatingBaseCodec": "unisupermimic.contracts.codec",
     "flatten_state": "unisupermimic.contracts.codec",
     "FloatingBaseState": "unisupermimic.contracts.codec",
     "Gaussian": "unisupermimic.runtime",
+    "HistoryGoalEncoder": "unisupermimic.models.visual",
     "IterationReport": "unisupermimic.training.sink",
     "LogPeriod": "unisupermimic.training.sink",
     "MarginExamEnv": "unisupermimic.contracts.env",
+    "MultiEncoderAE": "unisupermimic.models.visual",
     "invariant_features": "unisupermimic.contracts.codec",
     "MdpBase": "unisupermimic.contracts.mdp",
     "MuonAdam": "unisupermimic.models.optim",
@@ -115,6 +124,7 @@ _LAZY_ATTRS: dict[str, str] = {
     "TrainingSink": "unisupermimic.training.sink",
     "unflatten_state": "unisupermimic.contracts.codec",
     "WorldModel": "unisupermimic.models.networks",
+    "VisualTaskSpec": "unisupermimic.models.visual",
     "clip_policy_gradients": "unisupermimic.training.kernels",
     "critic_regression": "unisupermimic.training.kernels",
     "cumprod_without_host_sync": "unisupermimic.training.graphs",
@@ -137,15 +147,18 @@ __all__ = [
     "CHECKPOINT_FORMAT",
     "CapturedUpdate",
     "Critic",
+    "DepthEncoder",
     "ExamEnv",
     "Exploration",
     "FloatingBaseCodec",
     "FloatingBaseState",
     "Gaussian",
+    "HistoryGoalEncoder",
     "IterationReport",
     "LogPeriod",
     "MarginExamEnv",
     "MdpBase",
+    "MultiEncoderAE",
     "MuonAdam",
     "ObservationHistory",
     "JointTokenPolicy",
@@ -166,6 +179,7 @@ __all__ = [
     "TensorSpec",
     "TrainingSink",
     "WorldModel",
+    "VisualTaskSpec",
     "clip_policy_gradients",
     "critic_regression",
     "cumprod_without_host_sync",

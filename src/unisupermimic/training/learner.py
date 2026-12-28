@@ -316,6 +316,9 @@ class SuperMimicLearner:
             env.configure_supermimic_exam_margin(
                 frontier_frac=config.frontier_frac, fail_ema=config.fail_ema
             )
+        configure_collection = getattr(env, "configure_supermimic_learner_collection", None)
+        if callable(configure_collection):
+            configure_collection()
         self._exam_rows_planned = exam_rows
         # Margin mode re-selects the exam clips at iteration boundaries.
         self._margin_exam_env: MarginExamEnv | None = (
@@ -440,6 +443,20 @@ class SuperMimicLearner:
         # Whether the task's ``advance_aux`` reads the imagined step, and the
         # learner's own episode clock (``None`` while the environment publishes one).
         self._aux_step = bool(getattr(self.mdp, "aux_advance_reads_step", False))
+        per_step_enabled = config.compile or not bool(
+            getattr(self.mdp, "per_step_heads_require_compile", False)
+        )
+        self._reward_per_step = per_step_enabled and bool(
+            getattr(self.mdp, "reward_per_step", False)
+        )
+        self._reuse_critic_features = (
+            per_step_enabled
+            and not config.no_critic
+            and bool(getattr(self.mdp, "critic_features_per_step", False))
+        )
+        if hasattr(self.mdp, "_publish_critic_features"):
+            self.mdp._publish_critic_features = self._reuse_critic_features
+        self._critic_step_inputs: list[torch.Tensor] | None = None
         self._ep_step: torch.Tensor | None = None
         self._transition_checked = False
 
@@ -482,8 +499,16 @@ class SuperMimicLearner:
         # whose parameters, buffers and state it trains, snapshots and checkpoints.
         self.actor: SuperMimicActor = actor
         self.actor_module = cast(nn.Module, actor).to(self.device)
-        # An actor with input normalizers defines ``update_normalizers``; bound once.
+        # Optional actor hooks are bound once. Auxiliary losses are read after every
+        # imagined actor call and joined to the policy objective in the same backward.
         self._update_actor_normalizers = getattr(self.actor, "update_normalizers", None)
+        self._actor_auxiliary_loss = cast(
+            "Callable[[], torch.Tensor] | None", getattr(self.actor, "auxiliary_loss", None)
+        )
+        self._actor_auxiliary_stats = cast(
+            "Callable[[], Mapping[str, torch.Tensor]] | None",
+            getattr(self.actor, "auxiliary_stats", None),
+        )
         self.critic = Critic(
             self._critic_input_dim(),
             config.critic_hidden,
@@ -566,11 +591,7 @@ class SuperMimicLearner:
         # The captured critic loop was over ROCm's node budget: it runs eagerly from now on.
         self._critic_graph_refused = False
         if self._critic_graph_enabled:
-            # A captured graph freezes every Python float it reads, but ``train()`` re-binds
-            # a float lr on the param group each iteration (cosine decay). The capturable
-            # fused Adam takes the learning rate from a device tensor instead, which
-            # ``_sync_critic_lr`` refreshes between replays. It is the same fused kernel, so
-            # the updates stay bit-identical to the float-lr path.
+            # Captured Adam reads a device learning rate so schedules and resume stay live.
             self._v_lr = torch.tensor(config.lr, dtype=torch.float32, device=self.device)
             self.opt_v = torch.optim.Adam(
                 self._critic_params, lr=self._v_lr, fused=True, capturable=True
@@ -1030,7 +1051,15 @@ class SuperMimicLearner:
         aux = _aux_of(transition, self._aux_names)
         self.wm.in_norm.update(self.wm.inputs(initial, transition["a"], context, aux))
         self.wm.out_norm.update(self.codec.targets(initial, next_state))
-        self.wm.inc_norm.update(self.codec.increments(initial, next_state))
+        # An optional codec hook supports an error space wider than the network
+        # output while preserving the original increment statistics by default.
+        error_statistics = getattr(self.codec, "error_statistics", None)
+        errors = (
+            self.codec.increments(initial, next_state)
+            if error_statistics is None
+            else error_statistics(initial, next_state)
+        )
+        self.wm.inc_norm.update(errors)
         if self._dev_stats is not None:
             # The same statistics as the appends below, accumulated on the device: no
             # ``float()`` and no host branch, so the host runs on without waiting for the
@@ -1289,6 +1318,10 @@ class SuperMimicLearner:
         goal = self.mdp.goal(state, aux)
         initial_state = state
         states, actions, previous_actions, all_aux = [], [], [], []
+        auxiliary_losses: list[torch.Tensor] = []
+        critic_inputs: list[torch.Tensor] = []
+        step_rewards: list[torch.Tensor] = []
+        step_dones: list[torch.Tensor] = []
         for _ in range(self.config.horizon):
             if uses_previous:
                 previous_actions.append(previous_action)
@@ -1307,32 +1340,58 @@ class SuperMimicLearner:
                 )
             else:
                 state, previous_action, obs_hist, aux, goal = self._imag_step_fn(*step_args)
+            if self._reuse_critic_features:
+                critic_inputs.append(getattr(self.mdp, "last_critic_features"))
+            if self._actor_auxiliary_loss is not None:
+                auxiliary_loss = self._actor_auxiliary_loss()
+                if not isinstance(auxiliary_loss, torch.Tensor):
+                    raise TypeError("actor auxiliary_loss() must return a tensor")
+                auxiliary_losses.append(auxiliary_loss.mean())
             states.append(state)
             actions.append(previous_action)
             all_aux.append(aux)
+            if self._reward_per_step:
+                reward, done = self._reward_term_fn(
+                    state,
+                    aux,
+                    cast(torch.Tensor, previous_action),
+                    cast(torch.Tensor, previous_actions[-1]) if uses_previous else None,
+                )
+                step_rewards.append(reward)
+                step_dones.append(done)
 
         def flatten(parts: list[torch.Tensor]) -> torch.Tensor:
             """Stack the horizon's tensors and flatten them into one batch."""
             return torch.stack(parts).flatten(0, 1)
 
-        all_states = state_stack(states)
-        flat_aux = {
-            name: flatten([step_aux[name] for step_aux in all_aux]) for name in self._aux_names
-        }
-        rewards, dones = self._batched_reward_term(
-            all_states,
-            flat_aux,
-            flatten(cast(list[torch.Tensor], actions)),
-            flatten(cast(list[torch.Tensor], previous_actions)) if uses_previous else None,
-        )
-        rewards = rewards.view(self.config.horizon, batch_size)
-        dones = dones.view(self.config.horizon, batch_size)
+        if self._reward_per_step:
+            rewards, dones = torch.stack(step_rewards), torch.stack(step_dones)
+        else:
+            all_states = state_stack(states)
+            flat_aux = {
+                name: flatten([step_aux[name] for step_aux in all_aux]) for name in self._aux_names
+            }
+            rewards, dones = self._batched_reward_term(
+                all_states,
+                flat_aux,
+                flatten(cast(list[torch.Tensor], actions)),
+                flatten(cast(list[torch.Tensor], previous_actions)) if uses_previous else None,
+            )
+            rewards = rewards.view(self.config.horizon, batch_size)
+            dones = dones.view(self.config.horizon, batch_size)
         detached_rewards, detached_dones = rewards.detach(), dones.detach()
-        bootstrap = (
-            None
-            if self.config.no_critic
-            else self.critic(self._critic_input_fn(state, aux, normalized_context))
+        final_critic_input = (
+            None if self.config.no_critic else self._critic_input_fn(state, aux, normalized_context)
         )
+        if self._reuse_critic_features and final_critic_input is not None:
+            # Each WM call publishes features for its pre-transition state. Across
+            # the horizon those are start..step(H-1); only the final landing state
+            # remains to compute here.
+            critic_inputs.append(final_critic_input)
+            self._critic_step_inputs = critic_inputs
+        else:
+            self._critic_step_inputs = None
+        bootstrap = None if final_critic_input is None else self.critic(final_critic_input)
         objective, survival, reward_sum = survival_weighted_objective(
             rewards,
             dones,
@@ -1344,6 +1403,8 @@ class SuperMimicLearner:
             value_std=v_std,
         )
         loss = -objective.mean()
+        if auxiliary_losses:
+            loss = loss + torch.stack(auxiliary_losses).sum()
         self.opt_pi.zero_grad(set_to_none=set_to_none)
         loss.backward()
         return (
@@ -1473,27 +1534,33 @@ class SuperMimicLearner:
         value_loss = torch.zeros((), device=self.device)
         if not self.config.no_critic:
             with torch.no_grad():
-                critic_states = state_rollout(initial_state, states)
-                # Time-major like ``critic_states``: the start, then every imagined
-                # step, each over the batch. Only those two axes are flattened, so an
-                # auxiliary tensor keeps its per-state shape beside its state's row.
-                critic_aux = {
-                    name: torch.cat(
-                        (start[name].unsqueeze(0), torch.stack([step[name] for step in all_aux])),
-                        0,
-                    ).flatten(0, 1)
-                    for name in self._aux_names
-                }
-                critic_context = (
-                    None
-                    if normalized_context is None
-                    else normalized_context.unsqueeze(0)
-                    .expand(self.config.horizon + 1, -1, -1)
-                    .flatten(0, 1)
-                )
-                critic_input = self._batched_critic_input(
-                    critic_states, critic_aux, critic_context
-                ).view(self.config.horizon + 1, batch_size, -1)
+                if self._critic_step_inputs is not None:
+                    critic_input = torch.stack(self._critic_step_inputs)
+                else:
+                    critic_states = state_rollout(initial_state, states)
+                    # Time-major like ``critic_states``: the start, then every imagined
+                    # step, each over the batch. Only those two axes are flattened, so an
+                    # auxiliary tensor keeps its per-state shape beside its state's row.
+                    critic_aux = {
+                        name: torch.cat(
+                            (
+                                start[name].unsqueeze(0),
+                                torch.stack([step[name] for step in all_aux]),
+                            ),
+                            0,
+                        ).flatten(0, 1)
+                        for name in self._aux_names
+                    }
+                    critic_context = (
+                        None
+                        if normalized_context is None
+                        else normalized_context.unsqueeze(0)
+                        .expand(self.config.horizon + 1, -1, -1)
+                        .flatten(0, 1)
+                    )
+                    critic_input = self._batched_critic_input(
+                        critic_states, critic_aux, critic_context
+                    ).view(self.config.horizon + 1, batch_size, -1)
             self.critic.update_normalizer(critic_input)
             with torch.no_grad():
                 values = self.critic(critic_input) * self._v_std + self._v_mean
@@ -1545,6 +1612,18 @@ class SuperMimicLearner:
             grad_norm.detach(),
             survival.mean().detach(),
         )
+
+    def _actor_extra_metrics(self) -> dict[str, torch.Tensor]:
+        """Read optional scalar actor statistics after the policy rollout."""
+        if self._actor_auxiliary_stats is None:
+            return {}
+        metrics = dict(self._actor_auxiliary_stats())
+        for name, value in metrics.items():
+            if not isinstance(name, str):
+                raise TypeError("actor auxiliary_stats() names must be strings")
+            if not isinstance(value, torch.Tensor) or value.ndim != 0:
+                raise TypeError(f"actor auxiliary metric {name!r} must be a scalar tensor")
+        return metrics
 
     @torch.no_grad()
     def _update_ema(self) -> None:
@@ -1737,8 +1816,7 @@ class SuperMimicLearner:
             tuple(flat_targets.shape),
             tuple(permutations.shape),
         )
-        # Before any capture: the graph must record the fused Adam reading the lr tensor, so
-        # the tensor has to be the group's lr by then (a float on the group would be baked in).
+        # Keep the captured fused Adam bound to its live device learning rate.
         self._sync_critic_lr()
         tensors = self._critic_graph_tensors()
         state = self._critic_graph_state
@@ -1923,11 +2001,6 @@ class SuperMimicLearner:
         self.opt_pi.load_state_dict(optimizers["policy"])
         self.opt_v.load_state_dict(optimizers["critic"])
         if self._critic_graph_enabled:
-            # ``Optimizer.load_state_dict`` installs the saved param groups wholesale. A
-            # checkpoint from the eager critic loop (or from before the graph existed)
-            # carries ``capturable=False`` and a float learning rate; the captured loop
-            # needs the capturable fused kernel, and torch refuses to record anything
-            # else. ``_sync_critic_lr`` puts its device rate back before the capture.
             for group in self.opt_v.param_groups:
                 group["capturable"] = True
                 group["fused"] = True
@@ -2093,10 +2166,14 @@ class SuperMimicLearner:
         )
         sink.on_status("Warming up...")
         try:
-            # Start training as soon as the buffer holds one observation history, one
-            # world-model window and the configured warm-up steps.
-            required_steps = max(config.warmup_steps, self.mdp.history_length, config.wm_window)
-            if self.buffer.size < required_steps:
+            # Official replay samples boundary-padded policy histories, so its first
+            # update needs a world-model window, not a full history-length prefill.
+            required_steps = max(
+                config.warmup_steps,
+                config.wm_window,
+                0 if config.collect_once_per_iteration else self.mdp.history_length,
+            )
+            if not config.collect_once_per_iteration and self.buffer.size < required_steps:
                 self.collect(required_steps - self.buffer.size)
             percent = self.buffer.size / max(config.buffer_steps, 1) * 100
             sink.on_status(
@@ -2107,6 +2184,13 @@ class SuperMimicLearner:
             train_start = time.time() - self.wall_time
             log_start = time.time()
             step_accumulator = 0.0
+            update_accumulator = 1.0
+            if config.collect_once_per_iteration:
+                # Reconstruct the fractional update credit when resuming at an
+                # iteration boundary, matching the original Ratio schedule.
+                for _ in range(start_iteration):
+                    updates = int(update_accumulator)
+                    update_accumulator += config.utd - updates
             aggregate: dict[str, list[torch.Tensor]] = {key: [] for key in _AGGREGATE_KEYS}
             extra_aggregate: dict[str, list[torch.Tensor]] = {}
             last_metrics: dict[str, float | int] = {}
@@ -2374,11 +2458,21 @@ class SuperMimicLearner:
                 iteration_start = time.time()
                 learning_rate = self.lr_at(iteration)
                 self._set_learning_rates(learning_rate)
-                step_accumulator += 1.0 / config.utd
-                collect_steps = int(step_accumulator)
-                step_accumulator -= collect_steps
+                if config.collect_once_per_iteration:
+                    collect_steps = 1
+                    update_count = int(update_accumulator)
+                    update_accumulator += config.utd - update_count
+                else:
+                    step_accumulator += 1.0 / config.utd
+                    collect_steps = int(step_accumulator)
+                    step_accumulator -= collect_steps
+                    update_count = 1
                 stats_mark = len(self.stats["r"])
                 self.collect(collect_steps)
+                if config.collect_once_per_iteration and self.buffer.size < required_steps:
+                    # The official loop collects every iteration but skips updates
+                    # until replay can supply both policy history and WM windows.
+                    update_count = 0
                 train_phase_start = time.time()
                 wm_loss = torch.zeros((), device=self.device)
                 wm_error = torch.zeros((), device=self.device)
@@ -2388,28 +2482,35 @@ class SuperMimicLearner:
                 # staged copies (see ``stage``). A non-finite batch cannot be masked by a
                 # later finite one, because the flags are only ever cleared.
                 wm_finite = torch.ones(2, dtype=torch.bool, device=self.device)
-                for _ in range(config.wm_batches):
+                for _ in range(config.wm_batches * update_count):
                     wm_loss, wm_error = self.wm_update()
                     wm_finite &= torch.isfinite(torch.stack((wm_loss, wm_error)))
-                policy_updated = iteration >= config.wm_only_iterations
+                policy_updated = update_count > 0 and iteration >= config.wm_only_iterations
                 extra_metrics: dict[str, torch.Tensor] = {}
                 if policy_updated:
-                    (
-                        policy_loss,
-                        value_loss,
-                        imagined_reward,
-                        grad_norm,
-                        survival,
-                    ) = self.policy_update()
-                    for update in self._extra_updates:
-                        for name, value in update().items():
-                            if name in METRIC_NAMES or name in extra_metrics:
-                                raise ValueError(f"duplicate extra-update metric {name!r}")
-                            if not isinstance(value, torch.Tensor) or value.ndim != 0:
-                                raise TypeError(
-                                    f"extra-update metric {name!r} must be a scalar tensor"
-                                )
-                            extra_metrics[name] = value
+                    for _ in range(update_count):
+                        (
+                            policy_loss,
+                            value_loss,
+                            imagined_reward,
+                            grad_norm,
+                            survival,
+                        ) = self.policy_update()
+                        current_extra_metrics: dict[str, torch.Tensor] = {}
+                        for name, value in self._actor_extra_metrics().items():
+                            if name in METRIC_NAMES or name in current_extra_metrics:
+                                raise ValueError(f"duplicate actor auxiliary metric {name!r}")
+                            current_extra_metrics[name] = value
+                        for update in self._extra_updates:
+                            for name, value in update().items():
+                                if name in METRIC_NAMES or name in current_extra_metrics:
+                                    raise ValueError(f"duplicate extra-update metric {name!r}")
+                                if not isinstance(value, torch.Tensor) or value.ndim != 0:
+                                    raise TypeError(
+                                        f"extra-update metric {name!r} must be a scalar tensor"
+                                    )
+                                current_extra_metrics[name] = value
+                        extra_metrics = current_extra_metrics
                 else:
                     zero = torch.zeros((), device=self.device)
                     policy_loss = value_loss = imagined_reward = grad_norm = survival = zero

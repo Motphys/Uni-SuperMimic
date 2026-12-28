@@ -10,6 +10,9 @@ UniSuperMimic 遵循[语义化版本](https://semver.org/)。每项用户可见�
 - Relicensed from Apache-2.0 to MITNC-1.0 (MIT + NO CLAUDE; SPDX `LicenseRef-MITNC-1.0`); `LICENSE` now names the copyright holder as Copyright 2026 UniLab Team. The adapted code in `LICENSES/` and its original notices are unchanged.
   许可证由 Apache-2.0 更换为 MITNC-1.0（MIT + NO CLAUDE；SPDX `LicenseRef-MITNC-1.0`）；`LICENSE` 的版权方改为 Copyright 2026 UniLab Team。`LICENSES/` 中的改编代码许可与原始声明保持不变。
 
+- The core `unisupermimic` package now ships the reusable depth encoder, visual task specification and multi-encoder actor used by SuperVisualMimic. The latent behavior-cloning loss detaches task inputs while training the visual encoder. The G1 actor factory remains task-specific; learner and checkpoint formats are unchanged.
+  核心包 `unisupermimic` 现在包含 SuperVisualMimic 使用的可复用深度编码器、视觉任务定义和多编码器 actor。latent 行为克隆损失会对任务输入停止梯度，同时训练视觉编码器。视觉任务可标记传感器目标为不可微，避免拼接目标继承梯度标记后重复编码。G1 actor 工厂仍属于任务侧；learner 和检查点格式不变。
+
 ## 0.2.0 (2026-12-09)
 
 ### Changed / 变更

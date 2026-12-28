@@ -7,7 +7,7 @@ module-name = "unisupermimic"
 
 [project]
 name = "unisupermimic"
-version = "0.2.0"
+version = "0.3.0"
 description = "SuperMimic as a library: one differentiable world model, trained on any task that provides the contract"
 readme = "README.md"
 license = "LicenseRef-MITNC-1.0"

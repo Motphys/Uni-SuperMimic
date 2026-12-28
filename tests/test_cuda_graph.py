@@ -260,13 +260,27 @@ class _GraphCheckMdp(FakeMdp):
         return obs + unit * self.noise
 
 
-def _policy_pair(tmp_path, noise: bool, **overrides):
+class _GraphReuseMdp(_GraphCheckMdp):
+    reward_per_step = True
+    critic_features_per_step = True
+
+    def wm_features(self, state, action, normalized_context, aux):
+        features = super().wm_features(state, action, normalized_context, aux)
+        self._last_critic_features = self.critic_features(state, aux, normalized_context)
+        return features
+
+    @property
+    def last_critic_features(self):
+        return self._last_critic_features
+
+
+def _policy_pair(tmp_path, noise: bool, mdp_type=_GraphCheckMdp, **overrides):
     """Eager and policy-graph learners with the same seed and MDP."""
     cfg = _eager(pi_batch=64, horizon=4, **overrides)
     learners = []
     for name, policy_graph in (("eager", False), ("graph", True)):
         env = FakeEnv()
-        env.mdp = _GraphCheckMdp()
+        env.mdp = mdp_type()
         env.mdp.noise = 0.05 if noise else None
         learner = make_learner(
             env, replace(cfg, policy_graph=policy_graph), tmp_path / name, device="cuda"
@@ -356,6 +370,38 @@ def test_policy_update_graph_matches_eager_without_noise(tmp_path, compile, amp,
                 torch.testing.assert_close(value, reference, rtol=0, atol=0)
         for name in ("_v_mean", "_v_std"):
             torch.testing.assert_close(getattr(graph, name), getattr(eager, name), rtol=0, atol=0)
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="requires CUDA")
+@pytest.mark.parametrize("compile", [False, True])
+def test_policy_graph_replays_per_step_critic_feature_cache(tmp_path, compile: bool) -> None:
+    eager, graph = _policy_pair(
+        tmp_path,
+        noise=False,
+        mdp_type=_GraphReuseMdp,
+        compile=compile,
+        imag_checkpoint=True,
+        pi_opt="adam",
+    )
+    for step in range(6):
+        state = torch.cuda.get_rng_state()
+        expected = eager.policy_update()
+        torch.cuda.set_rng_state(state)
+        actual = graph.policy_update()
+        assert graph._pi_graph.replaying == (step >= 3)
+        for reference, value in zip(expected, actual, strict=True):
+            torch.testing.assert_close(value, reference, rtol=1e-5, atol=1e-6)
+        assert eager._critic_step_inputs is not None and graph._critic_step_inputs is not None
+        torch.testing.assert_close(
+            torch.stack(graph._critic_step_inputs),
+            torch.stack(eager._critic_step_inputs),
+            rtol=1e-5,
+            atol=1e-6,
+        )
+        for value, reference in zip(
+            graph.critic.state_dict().values(), eager.critic.state_dict().values(), strict=True
+        ):
+            torch.testing.assert_close(value, reference, rtol=1e-5, atol=1e-6)
 
 
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="requires CUDA")

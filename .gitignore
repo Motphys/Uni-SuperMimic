@@ -15,7 +15,8 @@ dist/
 logs/
 runs/
 outputs/
-/data
+data/
 *.pt
+*.log
 tasks/src/unisupermimic_g1/assets/robots/g1/assets
 tasks/src/unisupermimic_g1/assets/motions

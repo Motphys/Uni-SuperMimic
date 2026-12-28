@@ -25,6 +25,7 @@ from .kinematics import G1Kinematics
 
 CONTROL_DT = 0.02
 BIN_FRAMES = 50
+_COMPACT_BODY_STATE_CACHE_MAX_BYTES = 512 * 1024 * 1024
 
 
 class MotionLib:
@@ -169,6 +170,36 @@ class MotionLib:
         self.clip_len = torch.tensor(lengths, dtype=torch.long, device=self.device)
         self.clip_end = self.clip_start + self.clip_len - 1
         self.num_frames = expected_start
+        self._body_p: torch.Tensor | None = None
+        self._body_R: torch.Tensor | None = None
+        self._body_v: torch.Tensor | None = None
+        self._body_w: torch.Tensor | None = None
+        body_state_bytes = self.num_frames * len(self.kin.tracked_idx) * 18 * 4
+        if body_state_bytes <= _COMPACT_BODY_STATE_CACHE_MAX_BYTES:
+            self._cache_compact_body_state()
+
+    def _cache_compact_body_state(self) -> None:
+        """Cache bounded compact-reference FK so hot reward reads are gathers."""
+        with torch.no_grad():
+            body_p, body_R, body_v, body_w = [], [], [], []
+            for start in range(0, self.num_frames, 65536):
+                end = min(start + 65536, self.num_frames)
+                reference = self._ref[start:end].float()
+                output = self.kin.forward(
+                    reference[..., :3],
+                    quat_to_mat(reference[..., 3:7]),
+                    reference[..., 36:39],
+                    reference[..., 39:42],
+                    reference[..., 7:36],
+                    reference[..., 42:71],
+                )
+                body_p.append(output[0])
+                body_R.append(output[1])
+                body_v.append(output[2])
+                body_w.append(output[3])
+            self._body_p, self._body_R, self._body_v, self._body_w = (
+                torch.cat(values) for values in (body_p, body_R, body_v, body_w)
+            )
 
     def _build_indices(self) -> None:
         clips = torch.arange(len(self.names), dtype=torch.long, device=self.device)
@@ -257,7 +288,7 @@ class MotionLib:
     def body_state(
         self, frames: torch.Tensor
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
-        if not self.compact:
+        if not self.compact or self._body_p is not None:
             return (
                 self._body_p[frames],
                 self._body_R[frames],

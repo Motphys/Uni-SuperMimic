@@ -543,6 +543,7 @@ def test_hydra_materializes_supermimic_manager_configs() -> None:
     assert command_cfg.mjcf_path == "g1.xml"
     assert command_cfg.eval_mode is False
     assert command_cfg.gamma == 0.99
+    assert command_cfg.return_sampler is None
     assert command_cfg.max_episode_steps == 500
     assert command_cfg.w_amp == 1.2
     assert command_cfg.w_speed == 0.8
@@ -591,6 +592,8 @@ def test_exam_rows_terminate_but_ignore_the_episode_cap() -> None:
     command.exam_mask = torch.zeros(2, dtype=torch.bool)
     assert supermimic_termination(env).tolist() == [True, True]
     assert supermimic_timeout(env).tolist() == [True, True]
+    command.eval_mode = True
+    assert supermimic_termination(env).tolist() == [False, False]
 
 
 def test_exam_worlds_activate_and_round_robin_clip_starts() -> None:

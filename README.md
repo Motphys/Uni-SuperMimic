@@ -54,22 +54,40 @@ A task provides two things and overrides the rest only when it has them:
 - the **MDP heads** beyond those two — observation, goal, soft termination, critic features, context, auxiliary tensors — each with a default in `MdpBase`;
 - an **environment** that publishes the learner's records each step under two `info` keys (`s`, `a`, `r`, `s1`, `done` and whatever else it likes); the actor (policy network) can be replaced as well.
 
+The library also ships the depth-based SuperVisualMimic actor components
+(`DepthEncoder`, `VisualTaskSpec`, and `MultiEncoderAE`). A downstream visual
+task provides its camera observations, goal layout and environment adapter;
+the G1 application supplies one task-specific actor factory.
+
 ```python
-from unisupermimic import FloatingBaseCodec, RunConfig, SuperMimicConfig, SuperMimicLearner, SuperMimicLogger
+from unisupermimic import (
+    FloatingBaseCodec,
+    RunConfig,
+    SuperMimicConfig,
+    SuperMimicLearner,
+    SuperMimicLogger,
+)
 from unisupermimic.contracts import MdpBase
+
 
 class TrackingMdp(MdpBase):  # the task's differentiable heads over a floating-base state
     uses_previous_action = True
+
     def __init__(self):
         self.codec = FloatingBaseCodec(num_joints=29, structured=True)
         ...
+
     def reward(self, state, aux, action, previous_action): ...
     def soft_termination(self, state, aux): ...
+
 
 # env: any batched tensor env (a UniLab one as is, mjlab or your own through an adapter)
 #      publishing info["supermimic_state"] and info["supermimic"]
 learner = SuperMimicLearner(env, SuperMimicConfig(horizon=32, pi_ema=0.995), "runs/track", seed=0)
-learner.train(run=RunConfig(iterations=8000), sink=SuperMimicLogger(env_name="G1", num_envs=env.num_envs, log_dir="runs/track"))
+learner.train(
+    run=RunConfig(iterations=8000),
+    sink=SuperMimicLogger(env_name="G1", num_envs=env.num_envs, log_dir="runs/track"),
+)
 policy = learner.pi_avg.module  # the deployed (EMA) policy; the codec and MDP replay it
 ```
 
@@ -90,6 +108,7 @@ src/unisupermimic/                 # the library (PyPI: unisupermimic)
 │   │   └── env.py                 # Actor and environment protocols (exams included)
 │   ├── models/                    # the learner's networks and their optimizer
 │   │   ├── networks.py            # World model, policy, critic, running normalization
+│   │   ├── visual.py              # Depth encoder, visual task slots and shared actor
 │   │   └── optim.py               # MuonAdam
 │   └── training/                  # the learner and what it trains with
 │       ├── learner.py             # SuperMimicLearner: collect, updates, train loop, checkpoints
@@ -158,41 +177,37 @@ CPU-physics `env.step` on that machine.
 
 ### Prepare Assets and Choose a Dataset
 
-Both training modes use the same G1 robot model, but **you only need to download the dataset you plan to train on**. LAFAN1 and BONES-SEED are independent choices; downloading one does not require downloading the other.
+LAFAN1 and BONES-SEED tracking use the same G1 robot model. **Prepare only the dataset you plan to train on**; the two tracking datasets are independent.
 
 ### Shared G1 Robot Assets
 
 If you plan to use BONES-SEED only, prepare the robot without downloading LAFAN1 motions:
 
 ```bash
-uv run tools/prepare_supermimic_assets.py --robot-only
-
-# Optional: validate an existing robot-only installation offline.
-uv run tools/prepare_supermimic_assets.py --robot-only --validate-only
+uv run unisupermimic-prepare robot
 ```
+
+The command prepares both shared tracking MJCF and the visual parkour robot/scene MJCF under `tasks/src/unisupermimic_g1/assets/robots/g1/`. The visual task resolves those files inside the installed application and reuses the shared mesh directory.
 
 ### Option A: LAFAN1
 
-Use this option for the default 40-clip setup. The command prepares the shared robot and downloads the LAFAN1/G1 motions, so no separate robot-only command is needed:
+Use this option for the default 40-clip setup. The command prepares the shared robot and downloads the LAFAN1/G1 motions, so there is no need to run `robot` separately:
 
 ```bash
-uv run tools/prepare_supermimic_assets.py
-
-# Validate both the robot and all LAFAN1 motions offline.
-uv run tools/prepare_supermimic_assets.py --validate-only
+uv run unisupermimic-prepare dataset lafan1
 ```
 
 The source is `lvhaidong/LAFAN1_Retargeting_Dataset`. A complete motion set contains 40 CSV files with 264,705 source frames and 36 columns per frame.
 
 ### Option B: BONES-SEED
 
-Use this option for the large-scale setup. Prepare the shared robot with `--robot-only` first if it is not already installed, then run:
+Use this option for the large-scale setup. The dataset command prepares the shared robot assets before running the BONES-SEED pipeline:
 
 ```bash
 # Full BONES-SEED pipeline: download -> convert -> filter -> pack.
-uv run unisupermimic-boneseed all --workers 16
+uv run unisupermimic-prepare dataset bones-seed --workers 16
 
-# If raw CSVs are already downloaded, resume or run individual stages.
+# With raw CSVs already downloaded, resume or run individual stages.
 uv run unisupermimic-boneseed convert --workers 16
 uv run unisupermimic-boneseed filter --workers 16
 uv run unisupermimic-boneseed pack
@@ -204,9 +219,20 @@ Paths default to `data/raw/bones_seed` for raw CSV, `data/npz/bones_seed` for NP
 
 Meshes, URDF, motion files, logs, checkpoints, and generated dataset directories are excluded by `.gitignore`. Dataset licenses remain with their respective owners.
 
+### PHP5 and Parkour16
+
+These visual datasets download the official archive, verify its size and SHA-256, safely extract train/test clips, validate clip and terrain-variant counts, and build compact train/test motion libraries. The official archive names, Google Drive sources, and hashes are recorded in the upstream [asset manifest](https://github.com/SuperVisualMimic/SuperVisualMimic/blob/main/src/supervisualmimic/assets.toml).
+
+```bash
+uv run unisupermimic-prepare dataset php5
+uv run unisupermimic-prepare dataset parkour16
+```
+
+The default output is under `data/php5/` or `data/parkour16/`. To use another root, append `--data-root /path/to/data`.
+
 ## Training
 
-Run commands from the repository root and set `CUDA_VISIBLE_DEVICES` to an available GPU. Both datasets use `unisupermimic-train`; the motion-file configuration selects the training entry.
+Run commands from the repository root and set `CUDA_VISIBLE_DEVICES` to an available GPU. LAFAN1 and BONES-SEED tracking tasks use `unisupermimic-train`; the motion-file configuration selects the dataset.
 
 ### Train with LAFAN1
 
@@ -244,6 +270,37 @@ CUDA_VISIBLE_DEVICES=0 uv run unisupermimic-train \
 ```
 
 The quoted Hydra list contains one library file, not one motion clip; clip metadata is read from the library. Keep this dataset override when resuming or evaluating a BONES-SEED run through `unisupermimic-train`.
+
+### Train Visual Parkour
+
+Visual parkour uses the same Hydra trainer and run controls as tracking tasks. Parkour16 is the default dataset:
+
+```bash
+CUDA_VISIBLE_DEVICES=0 uv run unisupermimic-train \
+  task=g1_super_mimic/mjwarp_visual \
+  algo.iterations=90001 \
+  training.log_dir=runs/visual_parkour_001
+
+# Resume the run to a new total iteration target.
+CUDA_VISIBLE_DEVICES=0 uv run unisupermimic-train \
+  task=g1_super_mimic/mjwarp_visual \
+  algo.resume=true \
+  algo.load_run=runs/visual_parkour_001 \
+  algo.checkpoint=last.pt \
+  algo.iterations=160000
+```
+
+For PHP5, select both the packed library and matching terrain split:
+
+```bash
+CUDA_VISIBLE_DEVICES=0 uv run unisupermimic-train \
+  task=g1_super_mimic/mjwarp_visual \
+  'env.commands.motion.motion_files=[data/php5/php_g1_train.pt]' \
+  env.commands.motion.terrain_dir=data/php5/php_g1_npz_split/train \
+  algo.iterations=20001 \
+  training.log_dir=runs/visual_php5_001
+```
+
 
 ### Train Joint Attention on BONES-SEED
 
@@ -285,6 +342,30 @@ Muon uses `match_rms_adamw` scaling, so the existing `algo.lr` and cosine schedu
 
 Evaluation starts every motion from its first frame, disables observation and action noise, and runs the complete clip. Finished environments are recycled for pending clips, with longer clips scheduled first to avoid a long idle batch tail. The standalone evaluator uses at most 16,384 parallel environments by default; use `unisupermimic-eval --num_envs N` to fit a smaller GPU. Strict sim2sim validation checks policy I/O, network shape, motion library, and MJCF identity before environment construction.
 
+Visual checkpoints use the same evaluator and flags. It loads the held-out split from the run configuration and dispatches to the saved visual actor; `--mode` selects clock or commander rollout:
+
+```bash
+CUDA_VISIBLE_DEVICES=0 uv run unisupermimic-eval \
+  --backend mjwarp \
+  --ckpt runs/visual_php5_001/ckpt_020001.pt \
+  --mode clock
+
+CUDA_VISIBLE_DEVICES=0 uv run unisupermimic-eval \
+  --backend mjwarp \
+  --run_dir runs/visual_parkour_001 \
+  --mode commander
+```
+
+For a visual parkour clip, add `--video_clip` with a clip name or zero-based test-split index. The MP4 defaults to `<run_dir>/<run_dir_name>_<mode>_<video_clip>.mp4`; pass `--video_output` to choose another path:
+
+```bash
+CUDA_VISIBLE_DEVICES=0 uv run unisupermimic-eval \
+  --backend mjwarp \
+  --run_dir runs/visual_parkour_001 \
+  --mode clock \
+  --video_clip 0
+```
+
 The standalone evaluator and video exporter accept `--backend mjwarp`, `--backend mujoco`, or `--backend motrix` and default to mjwarp:
 
 ```bash
@@ -319,6 +400,20 @@ CUDA_VISIBLE_DEVICES=0 uv run unisupermimic-eval \
 If `run_config.json` is absent, evaluation falls back to the default LAFAN1 library.
 
 Open <http://localhost:8080>. The **Controls** panel switches between the batch grid and a single environment, and provides pause, single-step, and speed controls. Viser mode creates at most 16 simulation environments by default; use `--num_envs N` to change the runtime batch size and `--viser_max_envs N` to cap the number visible in the grid. Finished environments load pending clips and restart their assigned clips after the library is exhausted. Additional options include `--render_spacing`, `--viser_display single`, `--viser_env_idx`, `--start_paused`, and `--speed`. Press Ctrl+C in the terminal to stop the server.
+
+Visual parkour Viser playback uses one environment and one held-out test clip. `--viser_clip` accepts a clip name or zero-based index and defaults to clip 0:
+
+```bash
+CUDA_VISIBLE_DEVICES=0 uv run unisupermimic-eval \
+  --backend mjwarp \
+  --run_dir runs/visual_php5_001 \
+  --mode clock \
+  --viser \
+  --viser_clip 0 \
+  --viser_port 8080
+```
+
+The clip restarts after it ends. The **Controls** panel has **Previous Clip** and **Next Clip** buttons, plus pause, step, and speed controls.
 
 For a remote GPU server, forward the port before opening the browser: `ssh -L 8080:localhost:8080 <server>`. Viser playback is interactive and does not write an MP4; use the video exporter below for file output.
 

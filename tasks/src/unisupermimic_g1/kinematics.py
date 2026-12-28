@@ -85,6 +85,73 @@ class G1Kinematics:
                 setattr(new, name, value.to(device))
         return new
 
+    def poses(
+        self,
+        p: torch.Tensor,
+        R: torch.Tensor,
+        q: torch.Tensor,
+        all_bodies: bool = False,
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """Return body world poses without constructing unused velocity graphs."""
+        positions = [p]
+        rotations = [R]
+        for index in range(1, self.num_bodies):
+            parent_index = self.parent[index]
+            joint_index = self.joint_idx[index]
+            parent_rotation = rotations[parent_index]
+            position = positions[parent_index] + matvec(parent_rotation, self.off_p[index])
+            offset_rotation = matmul(parent_rotation, self.off_R[index])
+            rotation = matmul(
+                offset_rotation, axis_angle_to_mat(self.axes[index], q[..., joint_index])
+            )
+            positions.append(position)
+            rotations.append(rotation)
+        indices = range(self.num_bodies) if all_bodies else self.tracked_idx
+        return (
+            torch.stack([positions[index] for index in indices], -2),
+            torch.stack([rotations[index] for index in indices], -3),
+        )
+
+    def poses_selected(
+        self,
+        p: torch.Tensor,
+        R: torch.Tensor,
+        q: torch.Tensor,
+        indices: Sequence[int],
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """Return selected body poses while evaluating only their ancestor closure."""
+        selected = tuple(int(index) for index in indices)
+        if not selected:
+            anchor = q.sum() * 0.0
+            return (
+                p.unsqueeze(-2)[..., :0, :] + anchor,
+                R.unsqueeze(-3)[..., :0, :, :] + anchor,
+            )
+        if any(index < 0 or index >= self.num_bodies for index in selected):
+            raise ValueError("selected body index is out of range")
+        required = set(selected)
+        for index in selected:
+            while index >= 0:
+                required.add(index)
+                index = self.parent[index]
+        positions = {0: p}
+        rotations = {0: R}
+        for index in range(1, self.num_bodies):
+            if index not in required:
+                continue
+            parent_index = self.parent[index]
+            joint_index = self.joint_idx[index]
+            parent_rotation = rotations[parent_index]
+            positions[index] = positions[parent_index] + matvec(parent_rotation, self.off_p[index])
+            offset_rotation = matmul(parent_rotation, self.off_R[index])
+            rotations[index] = matmul(
+                offset_rotation, axis_angle_to_mat(self.axes[index], q[..., joint_index])
+            )
+        return (
+            torch.stack([positions[index] for index in selected], -2),
+            torch.stack([rotations[index] for index in selected], -3),
+        )
+
     def forward(
         self,
         p: torch.Tensor,

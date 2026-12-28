@@ -60,8 +60,9 @@ def world_model_error(
     error_floor: torch.Tensor,
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """Return the scaled, episode-masked window loss and final-step error."""
-    std = torch.maximum(std, error_floor)
-    error = (codec.error(predicted, codec.unflatten(next_states)) / std) ** 2
+    scale_hook = getattr(codec, "error_scale", None)
+    scale = torch.maximum(std, error_floor) if scale_hook is None else scale_hook(std)
+    error = (codec.error(predicted, codec.unflatten(next_states)) / scale) ** 2
     error = error.mean(-1)
     return (error * mask).sum() / next_states.shape[0], error[:, -1]
 

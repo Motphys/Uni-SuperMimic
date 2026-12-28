@@ -19,6 +19,9 @@ class SuperMimicConfig:
 
     buffer_steps: int = 1000
     utd: float = 0.4
+    # Match the official runner: collect one env step per iteration and apply
+    # ``utd`` learner updates per env step on average.
+    collect_once_per_iteration: bool = False
     horizon: int = 32
     # Recompute each imagined step during backward instead of retaining its activations.
     # This is a memory/performance switch only; the gradient operations are unchanged.

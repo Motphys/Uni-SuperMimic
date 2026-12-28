@@ -17,13 +17,23 @@ from unisupermimic.models.networks import (
     run_mlp,
 )
 from unisupermimic.models.optim import MuonAdam
+from unisupermimic.models.visual import (
+    DepthEncoder,
+    HistoryGoalEncoder,
+    MultiEncoderAE,
+    VisualTaskSpec,
+)
 
 __all__ = [
     "Critic",
+    "DepthEncoder",
+    "HistoryGoalEncoder",
+    "MultiEncoderAE",
     "MuonAdam",
     "JointTokenPolicy",
     "Policy",
     "RunningNorm",
+    "VisualTaskSpec",
     "WorldModel",
     "mlp",
     "run_mlp",

@@ -1,0 +1,53 @@
+<mujoco model="g1_29dof supermimic scene">
+  <include file="parkour_g1.xml"/>
+
+  <option integrator="implicitfast" timestep="0.005" cone="pyramidal"/>
+
+  <statistic center="0 0 0.76" extent="0.5"/>
+
+  <asset>
+    <texture type="skybox" builtin="gradient" rgb1="0.55 0.55 0.57" rgb2="0.55 0.55 0.57" width="512" height="3072"/>
+    <texture type="2d" name="groundplane" builtin="checker" rgb1="0.62 0.62 0.63" rgb2="0.49 0.49 0.51" width="300" height="300"/>
+    <material name="groundplane" texture="groundplane" texuniform="true" texrepeat="1.25 1.25" reflectance="0.0"/>
+  </asset>
+
+  <worldbody>
+    <geom name="floor" size="0 0 0.05" type="plane" material="groundplane" friction="0.3 0.005 0.0001"/>
+  <body name="parkour_box_00" mocap="true" pos="0 0 -1000"><geom name="parkour_box_00" type="box" size="0.05 0.05 0.05" contype="2" conaffinity="0" condim="3" friction="0.9 0.005 0.0001"/></body>
+<body name="parkour_box_01" mocap="true" pos="0 0 -1000"><geom name="parkour_box_01" type="box" size="0.05 0.05 0.05" contype="2" conaffinity="0" condim="3" friction="0.9 0.005 0.0001"/></body>
+<body name="parkour_box_02" mocap="true" pos="0 0 -1000"><geom name="parkour_box_02" type="box" size="0.05 0.05 0.05" contype="2" conaffinity="0" condim="3" friction="0.9 0.005 0.0001"/></body>
+<body name="parkour_box_03" mocap="true" pos="0 0 -1000"><geom name="parkour_box_03" type="box" size="0.05 0.05 0.05" contype="2" conaffinity="0" condim="3" friction="0.9 0.005 0.0001"/></body>
+<body name="parkour_box_04" mocap="true" pos="0 0 -1000"><geom name="parkour_box_04" type="box" size="0.05 0.05 0.05" contype="2" conaffinity="0" condim="3" friction="0.9 0.005 0.0001"/></body>
+<body name="parkour_box_05" mocap="true" pos="0 0 -1000"><geom name="parkour_box_05" type="box" size="0.05 0.05 0.05" contype="2" conaffinity="0" condim="3" friction="0.9 0.005 0.0001"/></body>
+<body name="parkour_box_06" mocap="true" pos="0 0 -1000"><geom name="parkour_box_06" type="box" size="0.05 0.05 0.05" contype="2" conaffinity="0" condim="3" friction="0.9 0.005 0.0001"/></body>
+<body name="parkour_box_07" mocap="true" pos="0 0 -1000"><geom name="parkour_box_07" type="box" size="0.05 0.05 0.05" contype="2" conaffinity="0" condim="3" friction="0.9 0.005 0.0001"/></body>
+<body name="parkour_box_08" mocap="true" pos="0 0 -1000"><geom name="parkour_box_08" type="box" size="0.05 0.05 0.05" contype="2" conaffinity="0" condim="3" friction="0.9 0.005 0.0001"/></body>
+<body name="parkour_box_09" mocap="true" pos="0 0 -1000"><geom name="parkour_box_09" type="box" size="0.05 0.05 0.05" contype="2" conaffinity="0" condim="3" friction="0.9 0.005 0.0001"/></body>
+<body name="parkour_box_10" mocap="true" pos="0 0 -1000"><geom name="parkour_box_10" type="box" size="0.05 0.05 0.05" contype="2" conaffinity="0" condim="3" friction="0.9 0.005 0.0001"/></body>
+<body name="parkour_box_11" mocap="true" pos="0 0 -1000"><geom name="parkour_box_11" type="box" size="0.05 0.05 0.05" contype="2" conaffinity="0" condim="3" friction="0.9 0.005 0.0001"/></body>
+<body name="parkour_box_12" mocap="true" pos="0 0 -1000"><geom name="parkour_box_12" type="box" size="0.05 0.05 0.05" contype="2" conaffinity="0" condim="3" friction="0.9 0.005 0.0001"/></body>
+<body name="parkour_box_13" mocap="true" pos="0 0 -1000"><geom name="parkour_box_13" type="box" size="0.05 0.05 0.05" contype="2" conaffinity="0" condim="3" friction="0.9 0.005 0.0001"/></body>
+<body name="parkour_box_14" mocap="true" pos="0 0 -1000"><geom name="parkour_box_14" type="box" size="0.05 0.05 0.05" contype="2" conaffinity="0" condim="3" friction="0.9 0.005 0.0001"/></body>
+<body name="parkour_box_15" mocap="true" pos="0 0 -1000"><geom name="parkour_box_15" type="box" size="0.05 0.05 0.05" contype="2" conaffinity="0" condim="3" friction="0.9 0.005 0.0001"/></body>
+</worldbody>
+
+  <keyframe>
+    <key name="stand"
+      qpos="
+      0 0 0.76
+      1 0 0 0
+      -0.312 0 0 0.669 -0.363 0
+      -0.312 0 0 0.669 -0.363 0
+      0 0 0
+      0.2 0.2 0 0.6 0 0 0
+      0.2 -0.2 0 0.6 0 0 0
+      "
+      ctrl="
+      -0.312 0 0 0.669 -0.363 0
+      -0.312 0 0 0.669 -0.363 0
+      0 0 0
+      0.2 0.2 0 0.6 0 0 0
+      0.2 -0.2 0 0.6 0 0 0
+      "/>
+  </keyframe>
+</mujoco>

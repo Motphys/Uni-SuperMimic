@@ -23,7 +23,7 @@ from unisupermimic.contracts.codec import FloatingBaseState
 from .manager_terms import (
     SuperMimicCommand,
     make_current_info,
-    make_transition_info,
+    make_transition_info_from_flat,
 )
 from .mdp import compile_step_path_function, step_path_compile_backend
 from .motion import CONTROL_DT
@@ -64,10 +64,11 @@ class SuperMimicManagerBasedRlEnv(ManagerBasedRlEnv):
         # reset-segment CUDA graph body.
         self._make_transition_info = (
             compile_step_path_function(
-                make_transition_info, step_path_compile_backend(torch.device(self.device))
+                make_transition_info_from_flat,
+                step_path_compile_backend(torch.device(self.device)),
             )
             if commands[0].cfg.compile
-            else make_transition_info
+            else make_transition_info_from_flat
         )
 
     @property
@@ -125,14 +126,16 @@ class SuperMimicManagerBasedRlEnv(ManagerBasedRlEnv):
         return self._supermimic_command.refresh_exam_clips(num_rows)
 
     def apply_action(self, actions: torch.Tensor, state: TorchEnvState) -> torch.Tensor:
-        command = self._supermimic_command
+        current = state.info.get(STATE_KEY)
+        if not isinstance(current, dict):
+            raise RuntimeError("SuperMimic apply_action requires its current-state info record")
         self._pre_action = {
-            "state": tuple(value.detach().clone() for value in command.state()),
-            "frames": command.f.detach().clone(),
-            "context": command.xi.detach().clone(),
-            "previous_action": command.a_prev.detach().clone(),
-            "ep_step": command.ep_step.detach().clone(),
-            "action": actions.detach().clone(),
+            "state": current["s"],
+            "frames": current["f"],
+            "context": current["xi"],
+            "previous_action": current["a_prev"],
+            "ep_step": current["ep_step"],
+            "action": actions,
         }
         return super().apply_action(actions, state)
 
@@ -247,7 +250,7 @@ class SuperMimicManagerBasedRlEnv(ManagerBasedRlEnv):
         else:
             for name, value in self._sm_state.items():
                 mask = reset_mask.reshape((reset_mask.shape[0],) + (1,) * (value.ndim - 1))
-                value.copy_(torch.where(mask, current[name], value))
+                torch.where(mask, current[name], value, out=value)
         self._state.info[STATE_KEY] = self._sm_state
         info[STATE_KEY] = self._sm_state
         return obs, info

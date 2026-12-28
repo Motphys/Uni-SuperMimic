@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import sys
-from dataclasses import asdict, fields
+from dataclasses import asdict, fields, replace
 from pathlib import Path
 from typing import Any
 
@@ -40,7 +40,12 @@ from unisupermimic_g1.architectures import (
     get_architecture,
     model_spec_from_config,
 )
-from unisupermimic_g1.asset_paths import resolve_mjcf_path, resolve_scene_path
+from unisupermimic_g1.asset_paths import (
+    resolve_mjcf_path,
+    resolve_scene_path,
+    resolve_visual_mjcf_path,
+    resolve_visual_scene_path,
+)
 from unisupermimic_g1.motion import compact_motion_clip_count
 from unisupermimic_g1.sim2sim import extract_contract_snapshot
 
@@ -61,6 +66,7 @@ APP_ALGO_KEYS = frozenset(
         "log_every",
         "ckpt_every",
         "log_backend",
+        "replay_ratio",
     }
 )
 HIDDEN_WIDTH_FIELDS = ("wm_hidden", "policy_hidden", "critic_hidden")
@@ -119,11 +125,20 @@ def build_env_override(
         cfg, root_dir=Path.cwd()
     ).build_task_env_cfg_override()
     scene = dict(override["scene"])
-    scene["model_file"] = resolve_scene_path(scene["model_file"])
+    visual_task = str(cfg.training.task_name) == "VisualParkourG1"
+    scene["model_file"] = (
+        resolve_visual_scene_path(scene["model_file"])
+        if visual_task
+        else resolve_scene_path(scene["model_file"])
+    )
     override["scene"] = scene
     commands = dict(override["commands"])
     motion = dict(commands["motion"])
-    motion["mjcf_path"] = resolve_mjcf_path(motion["mjcf_path"])
+    motion["mjcf_path"] = (
+        resolve_visual_mjcf_path(motion["mjcf_path"])
+        if visual_task
+        else resolve_mjcf_path(motion["mjcf_path"])
+    )
     commands["motion"] = motion
     override["commands"] = commands
     override = apply_collector_tensor_device_override(
@@ -206,6 +221,25 @@ def main(
         actor_factory = actor_factory_for_spec(resolved_model_spec)
     learner_config = build_learner_config(cfg)
     run = build_run_config(cfg)
+    visual_task = str(cfg.training.task_name) == "VisualParkourG1"
+    if visual_task:
+        from unisupermimic_g1.visual.config import VisualParkourConfig, visual_utd
+        from unisupermimic_g1.visual.unilab_env import register_visual_env_task
+
+        register_visual_env_task(str(cfg.training.sim_backend))
+        visual = VisualParkourConfig(
+            wm_batch=int(cfg.algo.wm_batch),
+            wm_batches=int(cfg.algo.wm_batches),
+            wm_window=int(cfg.algo.wm_window),
+            horizon=int(cfg.algo.horizon),
+            replay_ratio=float(cfg.algo.replay_ratio),
+        )
+        learner_config = replace(
+            learner_config,
+            utd=visual_utd(int(cfg.algo.num_envs), visual),
+            collect_once_per_iteration=True,
+        )
+        OmegaConf.update(cfg, "algo.utd", learner_config.utd, merge=False)
     if learner_config.gamma != float(cfg.env.commands.motion.gamma):
         raise ValueError("SuperMimic requires algo.gamma == env.commands.motion.gamma")
     seed_info = apply_configured_training_seed(cfg, torch_runtime=True, cuda=True)
@@ -242,11 +276,23 @@ def main(
     env = None
     learner = None
     try:
-        env = create_env(
-            cfg,
-            num_envs=int(cfg.algo.num_envs),
-            env_cfg_override=env_override,
-        )
+        if visual_task:
+            from unisupermimic_g1.visual.unilab_env import build_visual_env_from_config
+
+            env = build_visual_env_from_config(
+                cfg,
+                num_envs=int(cfg.algo.num_envs),
+                backend=str(cfg.training.sim_backend),
+                learner_device=str(device),
+            )
+            if int(env.num_envs) != int(cfg.algo.num_envs):
+                raise ValueError("visual environment returned a different environment count")
+        else:
+            env = create_env(
+                cfg,
+                num_envs=int(cfg.algo.num_envs),
+                env_cfg_override=env_override,
+            )
         # TF32 pays off for fp32 training only; under bf16 autocast the heavy GEMMs
         # already run in bf16. The library leaves torch's process-wide state alone.
         torch.backends.cuda.matmul.allow_tf32 = learner_config.amp == "none"

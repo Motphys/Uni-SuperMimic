@@ -54,22 +54,37 @@ pip install "unisupermimic[tensorboard]"     # 再加上参考的训练日志 si
 - 两者之外任务具备的 **MDP 头**——观测、目标、软终止、critic 特征、上下文、辅助张量——在 `MdpBase` 里都有默认值；
 - **环境**：每一步在两个 `info` 键下发布 learner 的记录（`s`、`a`、`r`、`s1`、`done`，其余随意）；actor（策略网络）也可以替换。
 
+库也提供基于深度图的 SuperVisualMimic actor 组件（`DepthEncoder`、`VisualTaskSpec` 和 `MultiEncoderAE`）。下游视觉任务提供相机观测、目标布局和环境适配器；G1 应用提供对应的任务侧 actor 工厂。
+
 ```python
-from unisupermimic import FloatingBaseCodec, RunConfig, SuperMimicConfig, SuperMimicLearner, SuperMimicLogger
+from unisupermimic import (
+    FloatingBaseCodec,
+    RunConfig,
+    SuperMimicConfig,
+    SuperMimicLearner,
+    SuperMimicLogger,
+)
 from unisupermimic.contracts import MdpBase
+
 
 class TrackingMdp(MdpBase):  # 任务的可微头，定义在浮基状态上
     uses_previous_action = True
+
     def __init__(self):
         self.codec = FloatingBaseCodec(num_joints=29, structured=True)
         ...
+
     def reward(self, state, aux, action, previous_action): ...
     def soft_termination(self, state, aux): ...
+
 
 # env：任意批量化张量环境（UniLab 的直接用；mjlab 或自己的经适配器），
 #      发布 info["supermimic_state"] 与 info["supermimic"]
 learner = SuperMimicLearner(env, SuperMimicConfig(horizon=32, pi_ema=0.995), "runs/track", seed=0)
-learner.train(run=RunConfig(iterations=8000), sink=SuperMimicLogger(env_name="G1", num_envs=env.num_envs, log_dir="runs/track"))
+learner.train(
+    run=RunConfig(iterations=8000),
+    sink=SuperMimicLogger(env_name="G1", num_envs=env.num_envs, log_dir="runs/track"),
+)
 policy = learner.pi_avg.module  # 部署用的（EMA）策略；codec 与 MDP 负责回放它
 ```
 
@@ -89,6 +104,7 @@ src/unisupermimic/                 # 库（PyPI：unisupermimic）
 │   │   └── env.py                 # actor 与环境协议（含 exams）
 │   ├── models/                    # learner 的网络与优化器
 │   │   ├── networks.py            # 世界模型、策略、critic、running normalization
+│   │   ├── visual.py              # 深度编码器、视觉任务 slot 与共享 actor
 │   │   └── optim.py               # MuonAdam
 │   └── training/                  # learner 及其训练组件
 │       ├── learner.py             # SuperMimicLearner：采集、更新、训练循环、检查点
@@ -152,39 +168,35 @@ learner 相位现在是 GPU 受限，稳态吞吐从约 2.7 提升到 4.7 it/s
 
 ### 准备资产并选择数据集
 
-两种训练方式使用同一个 G1 机器人模型，但**只需下载你准备用于训练的数据集**。LAFAN1 和 BONES-SEED 是两个独立选项，选择其中一个并不需要下载另一个。
+LAFAN1 和 BONES-SEED 跟踪任务使用同一个 G1 机器人模型。**只需准备计划使用的数据集**；两个数据集互不依赖。
 
 ### 共享 G1 机器人资产
 
 如果只使用 BONES-SEED，可以只准备机器人，不下载任何 LAFAN1 动作：
 
 ```bash
-uv run tools/prepare_supermimic_assets.py --robot-only
-
-# 可选：离线校验已有的机器人资产
-uv run tools/prepare_supermimic_assets.py --robot-only --validate-only
+uv run unisupermimic-prepare robot
 ```
+
+该命令会在 `tasks/src/unisupermimic_g1/assets/robots/g1/` 下准备无视觉任务 MJCF 和视觉 Parkour 的机器人/场景 MJCF。视觉任务从安装后的应用包中自动定位 MJCF，并复用共享网格目录。
 
 ### 选项 A：LAFAN1
 
-适合默认的 40 段动作训练。以下命令会同时准备共享机器人和 LAFAN1/G1 动作，无需再执行上面的 `--robot-only` 命令：
+适合默认的 40 段动作训练。以下命令会同时准备共享机器人和 LAFAN1/G1 动作，无需再单独运行 `robot`：
 
 ```bash
-uv run tools/prepare_supermimic_assets.py
-
-# 离线校验机器人和全部 LAFAN1 动作
-uv run tools/prepare_supermimic_assets.py --validate-only
+uv run unisupermimic-prepare dataset lafan1
 ```
 
 数据源为 `lvhaidong/LAFAN1_Retargeting_Dataset`。完整动作集包含 40 段 CSV、264705 个源帧，每帧 36 列。
 
 ### 选项 B：BONES-SEED
 
-适合大规模动作训练。如果共享机器人尚未准备好，先执行上面的 `--robot-only` 命令，然后运行：
+适合大规模动作训练。数据集命令会先准备共享机器人资产，再运行 BONES-SEED 流程：
 
 ```bash
 # 完整 BONES-SEED 流程：下载 -> 转换 -> 过滤 -> 打包
-uv run unisupermimic-boneseed all --workers 16
+uv run unisupermimic-prepare dataset bones-seed --workers 16
 
 # 已有原始 CSV 时，可断点续跑或单独执行各阶段
 uv run unisupermimic-boneseed convert --workers 16
@@ -198,9 +210,20 @@ uv run unisupermimic-boneseed pack
 
 mesh、URDF、动作文件、日志、checkpoint 和生成的数据集目录均被 `.gitignore` 排除；数据集许可证仍归各自所有者。
 
+### PHP5 与 Parkour16
+
+这两个视觉数据集命令会下载官方归档、校验文件大小和 SHA-256、安全解包 train/test clips、验证 clip 数量与地形 variants，并打包训练/测试动作库。归档名、Google Drive 来源和哈希来自上游[资产清单](https://github.com/SuperVisualMimic/SuperVisualMimic/blob/main/src/supervisualmimic/assets.toml)。
+
+```bash
+uv run unisupermimic-prepare dataset php5
+uv run unisupermimic-prepare dataset parkour16
+```
+
+默认输出位于 `data/php5/` 或 `data/parkour16/`。可在命令后添加 `--data-root /path/to/data` 指定其他目录。
+
 ## 训练
 
-以下命令从仓库根目录运行；使用 CUDA 时，把 `CUDA_VISIBLE_DEVICES` 改为实际空闲 GPU。两个数据集都使用 `unisupermimic-train`，通过运动文件配置选择对应的训练入口。
+以下命令从仓库根目录运行；使用 CUDA 时，把 `CUDA_VISIBLE_DEVICES` 改为实际空闲 GPU。LAFAN1 和 BONES-SEED 跟踪任务都使用 `unisupermimic-train`，通过运动文件配置选择数据集。
 
 ### 使用 LAFAN1 训练
 
@@ -238,6 +261,37 @@ CUDA_VISIBLE_DEVICES=0 uv run unisupermimic-train \
 ```
 
 带引号的 Hydra 列表里是一个运动库文件，不代表只有一段动作；实际 clip 信息从库中读取。通过 `unisupermimic-train` 续训或评估 BONES-SEED run 时，也要保留这个数据集覆盖参数。
+
+### 使用视觉 Parkour 训练
+
+视觉任务使用相同的 Hydra 训练入口和 run 控制。默认数据集为 Parkour16：
+
+```bash
+CUDA_VISIBLE_DEVICES=0 uv run unisupermimic-train \
+  task=g1_super_mimic/mjwarp_visual \
+  algo.iterations=90001 \
+  training.log_dir=runs/visual_parkour_001
+
+# 续训到新的总轮数
+CUDA_VISIBLE_DEVICES=0 uv run unisupermimic-train \
+  task=g1_super_mimic/mjwarp_visual \
+  algo.resume=true \
+  algo.load_run=runs/visual_parkour_001 \
+  algo.checkpoint=last.pt \
+  algo.iterations=160000
+```
+
+使用 PHP5 时，同时选择打包动作库和对应地形 split：
+
+```bash
+CUDA_VISIBLE_DEVICES=0 uv run unisupermimic-train \
+  task=g1_super_mimic/mjwarp_visual \
+  'env.commands.motion.motion_files=[data/php5/php_g1_train.pt]' \
+  env.commands.motion.terrain_dir=data/php5/php_g1_npz_split/train \
+  algo.iterations=20001 \
+  training.log_dir=runs/visual_php5_001
+```
+
 
 ### 在 BONES-SEED 上训练 Joint Attention
 
@@ -279,6 +333,30 @@ Muon 使用 `match_rms_adamw` 缩放，因此沿用现有 `algo.lr` 和余弦学
 
 评估从每段动作的首帧开始，关闭观测/动作噪声，并跑完整个 clip。已结束的环境会被回收给待评估动作；调度器优先启动较长 clip，避免固定 batch 出现长空闲尾巴。独立评估器默认最多使用 16,384 个并行环境，可用 `unisupermimic-eval --num_envs N` 适配较小 GPU。严格 sim2sim 校验会在环境构造前检查策略 I/O、网络形状、运动库和 MJCF 身份。
 
+视觉 checkpoint 使用同一个评估命令和参数。评估器会从 run 配置选择测试 split，并根据 checkpoint 的模型规格恢复视觉 actor；`--mode` 选择 clock 或 commander rollout：
+
+```bash
+CUDA_VISIBLE_DEVICES=0 uv run unisupermimic-eval \
+  --backend mjwarp \
+  --ckpt runs/visual_php5_001/ckpt_020001.pt \
+  --mode clock
+
+CUDA_VISIBLE_DEVICES=0 uv run unisupermimic-eval \
+  --backend mjwarp \
+  --run_dir runs/visual_parkour_001 \
+  --mode commander
+```
+
+`--video_clip` 可填评估 JSON 的 `per_clip` 键名或 test split 的 0-based 索引。省略 `--video_output` 时，MP4 默认保存在对应 run 目录，命名为 `<run目录名>_<mode>_<video_clip>.mp4`；也可以用 `--video_output` 指定其他路径：
+
+```bash
+CUDA_VISIBLE_DEVICES=0 uv run unisupermimic-eval \
+  --backend mjwarp \
+  --run_dir runs/visual_parkour_001 \
+  --mode clock \
+  --video_clip 0
+```
+
 独立评估和视频导出入口支持 `--backend mjwarp`、`--backend mujoco`、`--backend motrix`，默认为 mjwarp：
 
 ```bash
@@ -313,6 +391,20 @@ CUDA_VISIBLE_DEVICES=0 uv run unisupermimic-eval \
 如果 `run_config.json` 不存在，评估器回退到默认 LAFAN1 动作库。
 
 打开 <http://localhost:8080>。**Controls** 面板可切换批量网格和单环境视图，并提供暂停、单步及变速控制。Viser 模式默认最多创建 16 个仿真环境；使用 `--num_envs N` 调整实际并行 batch 大小，使用 `--viser_max_envs N` 限制网格中显示的环境数。已结束的环境会装载待播放 clip，动作库全部播放完后循环回放各自分配的 clip。其他选项包括 `--render_spacing`、`--viser_display single`、`--viser_env_idx`、`--start_paused` 和 `--speed`。在终端按 Ctrl+C 停止服务。
+
+视觉跑酷评估的 Viser 模式固定播放一个 test clip，`--viser_clip` 接受评估片段名或 0-based 索引，默认播放第 0 个片段：
+
+```bash
+CUDA_VISIBLE_DEVICES=0 uv run unisupermimic-eval \
+  --backend mjwarp \
+  --run_dir runs/visual_php5_001 \
+  --mode clock \
+  --viser \
+  --viser_clip 0 \
+  --viser_port 8080
+```
+
+该模式使用单个环境并在片段结束后从头循环。Controls 面板可用 **Previous Clip** 和 **Next Clip** 切换片段，也可暂停、单步和调整播放速度。
 
 对于远程 GPU 服务器，先执行 `ssh -L 8080:localhost:8080 <server>` 转发端口，再打开浏览器。Viser 用于交互式查看，不会写出 MP4；如需视频文件，请使用下面的视频导出入口。
 

@@ -393,6 +393,9 @@ class SuperMimicLogger:
             scalars["Train/grad_norm"] = policy["pi_gradnorm"]
         if "imag_survival" in policy:
             scalars["Loss/imagined_survival"] = policy["imag_survival"]
+        for name, value in policy.items():
+            if name not in METRIC_NAMES:
+                scalars[f"Auxiliary/{name}"] = value
         if sim_rew is not None:
             scalars["Reward/sim_step_norm"] = sim_rew
         for key, tag in (

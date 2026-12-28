@@ -72,6 +72,29 @@ def _build_joint(mdp, config, spec):
     )
 
 
+def _build_visual_parkour(mdp, config, spec):
+    from unisupermimic_g1.visual.models.factory import build_visual_actor
+
+    depth = getattr(mdp, "depth", None)
+    depth_config = getattr(depth, "config", None)
+    if depth_config is None:
+        raise TypeError("visual_parkour needs a visual MDP with a configured depth encoder")
+    image_shape = (int(depth_config.height), int(depth_config.width))
+    actor = build_visual_actor(
+        obs_dim=mdp.obs_dim,
+        action_dim=mdp.codec.action_dim,
+        history_length=mdp.history_length,
+        image_shape=image_shape,
+        latent_dim=int(spec["latent_dim"]),
+        hidden_dims=tuple(spec["hidden"]),
+        feature_dim=int(spec["feature_dim"]),
+        latent_bc_weight=float(spec["latent_bc_weight"]),
+        no_sync=config.no_sync,
+    )
+    actor.set_slot_mix({"motion": 0.5, "vision": 0.5})
+    return actor
+
+
 def _legacy_mlp(args, current):
     hidden = args.get("test_hidden_dims") or args["policy_hidden"]
     return {"z_dim": int(args["z_dim"]), "hidden": list(hidden)}
@@ -83,6 +106,16 @@ def _legacy_joint(args, current):
         "dim": widths[0] if widths else int(args.get("joint_dim", 192)),
         "heads": int(args.get("joint_heads", 4)),
         "ff_dim": widths[-1] if widths else int(args.get("joint_ff_dim", 512)),
+    }
+
+
+def _legacy_visual(args, current):
+    del current
+    return {
+        "latent_dim": int(args.get("z_dim", 32)),
+        "hidden": list(args.get("policy_hidden", (2048, 1024, 512, 256))),
+        "feature_dim": int(args.get("depth_feature_dim", 128)),
+        "latent_bc_weight": float(args.get("latent_bc_weight", 0.1)),
     }
 
 
@@ -102,6 +135,17 @@ POLICY_ARCHITECTURES = {
         },
         build=_build_joint,
         legacy_config=_legacy_joint,
+    ),
+    "visual_parkour": PolicyArchitecture(
+        version=1,
+        algo_fields={
+            "z_dim": "latent_dim",
+            "policy_hidden": "hidden",
+            "depth_feature_dim": "feature_dim",
+            "latent_bc_weight": "latent_bc_weight",
+        },
+        build=_build_visual_parkour,
+        legacy_config=_legacy_visual,
     ),
 }
 
@@ -188,7 +232,9 @@ def model_spec_from_checkpoint(checkpoint: Mapping[str, Any]) -> dict[str, Any]:
         return dict(saved)
     current = checkpoint.get("format") == CHECKPOINT_FORMAT
     args = checkpoint["config"] if current else checkpoint["args"]
-    name = str(args.get("policy_type", "mlp"))
+    name = str(
+        args.get("policy_type", "visual_parkour" if is_visual_checkpoint(checkpoint) else "mlp")
+    )
     architecture = get_architecture(name)
     if architecture.legacy_config is None:
         raise ValueError(f"Checkpoint for {name!r} has no model_spec or legacy decoder")
@@ -201,12 +247,35 @@ def model_spec_from_checkpoint(checkpoint: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
+def is_visual_checkpoint(checkpoint: Mapping[str, Any]) -> bool:
+    """Identify visual checkpoints from their registered actor or task contract."""
+    model_spec = checkpoint.get("model_spec")
+    if isinstance(model_spec, Mapping):
+        policy = model_spec.get("policy")
+        if isinstance(policy, Mapping) and policy.get("name") == "visual_parkour":
+            return True
+    models = checkpoint.get("models")
+    state = models.get("policy") if isinstance(models, Mapping) else checkpoint.get("pi")
+    if isinstance(state, Mapping) and any(
+        str(name).startswith("encoders.vision.") for name in state
+    ):
+        return True
+    task = checkpoint.get("task")
+    if not isinstance(task, Mapping):
+        return False
+    aux = task.get("aux")
+    return (isinstance(aux, Mapping) and "terrain_id" in aux and "camera_noise" in aux) or int(
+        task.get("goal_dim", 0) or 0
+    ) > 1000
+
+
 __all__ = [
     "POLICY_ARCHITECTURES",
     "PolicyArchitecture",
     "actor_factory_for_spec",
     "architecture_algo_fields",
     "get_architecture",
+    "is_visual_checkpoint",
     "model_spec_from_checkpoint",
     "model_spec_from_config",
     "policy_descriptor",

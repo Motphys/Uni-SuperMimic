@@ -37,6 +37,7 @@ from .mdp import (
     step_path_compile_backend,
 )
 from .motion import BIN_FRAMES, CONTROL_DT, MotionLib
+from .reset_sampling import ReturnSampler, ReturnSamplerCfg
 from .robot import G1_JOINT_NAMES, action_scale
 
 if TYPE_CHECKING:
@@ -106,6 +107,40 @@ def sample_start_frames(
     return frames, bins
 
 
+def return_sampler_bin_count(frame_count: int) -> int:
+    """Return the pinned mjlab external bin count at the 50 Hz control rate."""
+    return int(frame_count // (0.2 / CONTROL_DT)) + 1
+
+
+def sample_return_start_frames(
+    frame_count: int,
+    probabilities: torch.Tensor,
+    num_samples: int,
+    rng: ManagerRng,
+    *,
+    cdf_sampling: bool = False,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Sample official external bins over the global concatenated timeline.
+
+    The external mjlab mapping partitions ``frame_count - 1`` resettable frames
+    proportionally across the sampler bins. The upper endpoint is excluded, so
+    the global terminal frame is never selected; unlike the legacy sampler,
+    clip boundaries and terminal-only clip-local bins do not alter this map.
+    """
+    bin_count = probabilities.numel()
+    if cdf_sampling:
+        cdf = torch.cumsum(probabilities, dim=0)
+        bins = torch.searchsorted(cdf, rng.random((num_samples,)) * cdf[-1])
+        bins = bins.clamp(max=bin_count - 1)
+    else:
+        bins = rng.choice(bin_count, (num_samples,), p=probabilities)
+    total = frame_count - 1
+    low = bins * total // bin_count
+    high = (bins + 1) * total // bin_count
+    frames = low + (rng.random((num_samples,)) * (high - low).float()).long()
+    return frames, bins
+
+
 def sample_frontier_frames(
     clip_fail_frame: torch.Tensor,
     clip_start: torch.Tensor,
@@ -166,6 +201,19 @@ def update_clip_fail_stats(
     )
 
 
+def completed_episode_stats(
+    ep_step: torch.Tensor,
+    ep_ret: torch.Tensor,
+    done: torch.Tensor,
+) -> dict[str, torch.Tensor]:
+    """Return the existing full-width episode logging carriers."""
+    lengths = ep_step.float().clamp(min=1.0)
+    return {
+        "ep_len": ep_step.float() * done,
+        "ep_ret_norm": ep_ret / (lengths * MAX_STEP_REWARD) * done,
+    }
+
+
 def update_start_bin_returns(
     bin_G: torch.Tensor,
     start_bin: torch.Tensor,
@@ -200,10 +248,7 @@ def update_start_bin_returns(
     touched = counts > 0
     mean_returns = summed_returns / counts.clamp(min=1.0)
     bin_G.copy_(torch.where(touched, 0.8 * bin_G + 0.2 * mean_returns, bin_G))
-    return {
-        "ep_len": ep_step.float() * done,
-        "ep_ret_norm": ep_ret / (lengths * MAX_STEP_REWARD) * done,
-    }
+    return completed_episode_stats(ep_step, ep_ret, done)
 
 
 def make_current_info(
@@ -238,6 +283,33 @@ def make_transition_info(
     """Materialize one pre-reset transition, including both done causes."""
     return {
         "s": flatten_state(state).detach().clone(),
+        "s1": flatten_state(next_state).detach().clone(),
+        "a": action.detach().clone(),
+        "a_prev": previous_action.detach().clone(),
+        "xi": context.detach().clone(),
+        "r": reward.detach().clone(),
+        "f": frames.detach().clone(),
+        "ep_step": ep_step.detach().clone(),
+        "term": hard.detach().clone(),
+        "done": (hard | timeout).detach().clone(),
+    }
+
+
+def make_transition_info_from_flat(
+    state: torch.Tensor,
+    next_state: FloatingBaseState,
+    action: torch.Tensor,
+    previous_action: torch.Tensor,
+    context: torch.Tensor,
+    reward: torch.Tensor,
+    frames: torch.Tensor,
+    ep_step: torch.Tensor,
+    hard: torch.Tensor,
+    timeout: torch.Tensor,
+) -> dict[str, torch.Tensor]:
+    """Materialize a transition from the current-info buffer's flattened state."""
+    return {
+        "s": state.detach().clone(),
         "s1": flatten_state(next_state).detach().clone(),
         "a": action.detach().clone(),
         "a_prev": previous_action.detach().clone(),
@@ -291,6 +363,12 @@ class SuperMimicCommandCfg(CommandTermCfg):
     gamma: float = 0.99
     src_fps: float = 30.0
     reset_noise: bool = True
+    # None preserves the legacy clip-local completed-episode sampler. Supplying
+    # the official config enables global external-bin return sampling.
+    return_sampler: ReturnSamplerCfg | None = None
+    # 1.0 preserves the tracking task's hard-limit reset behavior. Visual
+    # parkour uses 0.9 to match the reference soft-limit reset contract.
+    reset_joint_limit_factor: float = 1.0
     max_episode_steps: int = 500
     goal_frames: int = 1
     history_length: int = 10
@@ -321,7 +399,8 @@ class SuperMimicCommand(CommandTerm):
         self._validate_cfg(cfg)
         super().__init__(cfg, env)
         self.robot = cast("Entity", env.scene[cfg.entity_name])
-        if tuple(self.robot.joint_names) != tuple(G1_JOINT_NAMES):
+        natural_joint_names = tuple(name.rsplit("/", 1)[-1] for name in self.robot.joint_names)
+        if natural_joint_names != tuple(G1_JOINT_NAMES):
             raise ValueError("SuperMimic requires the G1 natural joint order")
         device = self._device
         self.kin = G1Kinematics(cfg.mjcf_path, device)
@@ -353,6 +432,10 @@ class SuperMimicCommand(CommandTerm):
             history_length=cfg.history_length,
         )
         self.codec = self.mdp.codec
+        middle = (self.kin.q_lo + self.kin.q_hi) / 2
+        half_range = (self.kin.q_hi - self.kin.q_lo) / 2
+        self._reset_q_lo = middle - cfg.reset_joint_limit_factor * half_range
+        self._reset_q_hi = middle + cfg.reset_joint_limit_factor * half_range
         self.gamma = float(cfg.gamma)
         self.eval_mode = cfg.eval_mode
         self.reset_noise = cfg.reset_noise and not cfg.eval_mode
@@ -423,6 +506,26 @@ class SuperMimicCommand(CommandTerm):
         self.bin_w_avg = torch.full(
             (self.motion.num_bins,), 1.0 / self.motion.num_bins, device=device
         )
+        self._return_sampler: ReturnSampler | None = None
+        self._return_distribution: torch.Tensor | None = None
+        self._pending_return_distribution: torch.Tensor | None = None
+        self._return_distribution_pending = False
+        if cfg.return_sampler is not None:
+            # Pinned mjlab external-mode contract: 0.2 s bins at the 0.02 s
+            # control period, plus the final proportional partition.
+            bin_count = return_sampler_bin_count(self.motion.num_frames)
+            self._return_sampler = ReturnSampler(
+                cfg.return_sampler,
+                bin_count,
+                self.motion.num_frames,
+                self.num_envs,
+                MAX_STEP_REWARD,
+                device=str(device),
+            )
+            self._return_distribution = torch.full(
+                (bin_count,), 1.0 / bin_count, dtype=torch.float32, device=device
+            )
+            self._pending_return_distribution = torch.empty_like(self._return_distribution)
         self.last_episode_stats: dict[str, torch.Tensor] = {}
         self._requested_frames: torch.Tensor | None = None
         self._requested_env_ids: torch.Tensor | None = None
@@ -475,12 +578,16 @@ class SuperMimicCommand(CommandTerm):
             raise TypeError("SuperMimicCommandCfg eval_mode and reset_noise must be bool")
         if not isinstance(cfg.compile, bool):
             raise TypeError("SuperMimicCommandCfg compile must be bool")
+        if cfg.return_sampler is not None and not isinstance(cfg.return_sampler, ReturnSamplerCfg):
+            raise TypeError("SuperMimicCommandCfg return_sampler must be ReturnSamplerCfg or None")
         if isinstance(cfg.gamma, bool) or not isinstance(cfg.gamma, (int, float)):
             raise TypeError("SuperMimicCommandCfg gamma must be a real number")
         if not math.isfinite(cfg.gamma) or not 0.0 < cfg.gamma < 1.0:
             raise ValueError("SuperMimicCommandCfg gamma must be in (0, 1)")
         if not math.isfinite(cfg.src_fps) or cfg.src_fps <= 0.0:
             raise ValueError("SuperMimicCommandCfg src_fps must be finite and positive")
+        if not 0.0 < cfg.reset_joint_limit_factor <= 1.0:
+            raise ValueError("SuperMimicCommandCfg reset_joint_limit_factor must be in (0, 1]")
         if isinstance(cfg.max_episode_steps, bool) or cfg.max_episode_steps <= 0:
             raise ValueError("SuperMimicCommandCfg max_episode_steps must be positive")
         if isinstance(cfg.goal_frames, bool) or cfg.goal_frames <= 0:
@@ -696,6 +803,11 @@ class SuperMimicCommand(CommandTerm):
         are written (the mask keeps its address), so a captured reset segment
         replays with the updated mask.
         """
+        if getattr(self, "_return_sampler", None) is not None:
+            raise RuntimeError(
+                "SuperMimic exam worlds are incompatible with official return sampling; "
+                "exam rows must not enter ReturnSampler"
+            )
         if isinstance(num_rows, bool) or not isinstance(num_rows, int):
             raise TypeError(f"SuperMimic exam row count must be an int, got {num_rows!r}")
         if not 0 < num_rows < self.num_envs:
@@ -757,7 +869,24 @@ class SuperMimicCommand(CommandTerm):
         if isinstance(ids, torch.Tensor) and rows.numel() == 0:
             return {}
         if self._requested_frames is None:
-            if fixed_shape:
+            if self._return_distribution is not None:
+                # Official external mode uses one proportional bin map over the
+                # full concatenated motion timeline, independent of clip-local
+                # bins and their terminal-only edge cases.
+                count = self.num_envs if fixed_shape else rows.numel()
+                frames, bins = sample_return_start_frames(
+                    self.motion.num_frames,
+                    self._return_distribution,
+                    count,
+                    self._rng,
+                    cdf_sampling=fixed_shape,
+                )
+                if fixed_shape:
+                    full_frames = frames
+                else:
+                    full_frames = self.f.clone()
+                    full_frames[rows] = frames
+            elif fixed_shape:
                 # Fixed-shape dispatch: sample full-width every step (an
                 # all-false mask is a no-op through the masked writes) and gate
                 # the past-performance EMA device-side, so the mixture keeps
@@ -849,7 +978,7 @@ class SuperMimicCommand(CommandTerm):
                     selected_w,
                     selected_q,
                 )
-        q = torch.clamp(q, self.kin.q_lo, self.kin.q_hi)
+        q = torch.clamp(q, self._reset_q_lo, self._reset_q_hi)
         # Stage the exact written state into the fixed-address carrier (in the
         # command.state() layout: world position without env origins). The
         # reset-segment graph replays this alongside the sim write, so the
@@ -862,12 +991,24 @@ class SuperMimicCommand(CommandTerm):
         carrier[4].copy_(torch.where(reset_mask[:, None], q, carrier[4]))
         carrier[5].copy_(torch.where(reset_mask[:, None], qd, carrier[5]))
         root_state = torch.cat((p + self._env_origins, mat_to_quat(rotation), v, w), dim=-1)
-        self.robot.write_motion_state_tensor_to_sim(
-            root_state=root_state,
-            position=q,
-            velocity=qd,
-            reset_mask=reset_mask,
-        )
+        robot_body_names = tuple(getattr(self.robot, "body_names", ()))
+        mapped_entity = bool(robot_body_names) and robot_body_names[0].startswith("robot/")
+        if mapped_entity:
+            if fixed_shape:
+                raise NotImplementedError(
+                    "composed entity reset requires a row-indexed public transaction; "
+                    "masked autoreset is not supported by this backend"
+                )
+            self.robot.write_root_link_pose_to_sim(root_state[rows, :7], rows)
+            self.robot.write_root_link_velocity_to_sim(root_state[rows, 7:13], rows)
+            self.robot.write_joint_state_to_sim(q[rows], qd[rows], env_ids=rows)
+        else:
+            self.robot.write_motion_state_tensor_to_sim(
+                root_state=root_state,
+                position=q,
+                velocity=qd,
+                reset_mask=reset_mask,
+            )
         if fixed_shape:
             self.f.copy_(torch.where(reset_mask, full_frames, self.f))
             self.start_bin.copy_(torch.where(reset_mask, bins, self.start_bin))
@@ -897,6 +1038,31 @@ class SuperMimicCommand(CommandTerm):
 
     def _update_command(self) -> None:
         reward = cast("RuntimeEnv", self._env).reward_buf
+        sampler = getattr(self, "_return_sampler", None)
+        if sampler is not None:
+            # UniLab resets after command update. Publish the distribution from
+            # the previous update first, then stage this step's new one: an
+            # episode can never reset itself from the distribution it produced.
+            if self._return_distribution_pending:
+                assert self._return_distribution is not None
+                assert self._pending_return_distribution is not None
+                self._return_distribution.copy_(self._pending_return_distribution)
+                self._return_distribution_pending = False
+            manager = self._env.termination_manager
+            truncated = manager.time_outs
+            clip_end = self.f + 1 >= self.motion.clip_end[self.motion.clip_id[self.f]]
+            weights = sampler.record(
+                self.f,
+                reward,
+                manager.terminated & ~truncated,
+                clip_end,
+                truncated & ~clip_end,
+            )
+            if weights is not None:
+                assert self._pending_return_distribution is not None
+                self._pending_return_distribution.copy_(weights)
+                self._return_distribution_pending = True
+
         self.ep_disc_ret.add_(self.gamma ** self.ep_step.float() * reward)
         self.ep_ret.add_(reward)
         self.f.add_(1)
@@ -909,16 +1075,22 @@ class SuperMimicCommand(CommandTerm):
         # keeps them out of ``bin_G``): their clip-end resets are masked out of
         # the done feed, and with no exam rows the mask term is a value no-op.
         done = self._env.reset_buf & ~self.exam_mask
-        self.last_episode_stats = update_start_bin_returns(
-            self.bin_G,
-            self.start_bin,
-            self.ep_step,
-            self.ep_ret,
-            self.ep_disc_ret,
-            self._env.termination_manager.terminated,
-            done,
-            self.gamma,
-        )
+        if sampler is None:
+            self.last_episode_stats = update_start_bin_returns(
+                self.bin_G,
+                self.start_bin,
+                self.ep_step,
+                self.ep_ret,
+                self.ep_disc_ret,
+                self._env.termination_manager.terminated,
+                done,
+                self.gamma,
+            )
+        else:
+            # Official return mode learns from the 20-step sampler buffer, not
+            # the legacy completed-episode start-bin EMA. Keep logging carriers
+            # identical while leaving bin_G untouched.
+            self.last_episode_stats = completed_episode_stats(self.ep_step, self.ep_ret, done)
         # exams-v2 margin statistics: per-clip EMA failure rate and last
         # failure frame from every episode end — practice and exam rows alike
         # (an exam clip ends either failed at its hard termination or passed
@@ -1019,8 +1191,16 @@ def supermimic_goal(
 
 def supermimic_reward(env: ManagerBasedRlEnv, command_name: str = "motion") -> torch.Tensor:
     command = _command(env, command_name)
-    return command.mdp.reward(
-        command.state(),
+    reward = getattr(command.mdp, "manager_reward", command.mdp.reward)
+    env_step = getattr(env, "common_step_counter", None)
+    if env_step is not None and getattr(command, "_manager_state_cache_step", None) == env_step:
+        state = command._manager_state_cache
+    else:
+        state = command.state()
+    command._manager_state_cache = None
+    command._manager_state_cache_step = None
+    return reward(
+        state,
         MDP.aux(command.f + 1),
         env.action_manager.action,
         command.a_prev,
@@ -1029,10 +1209,14 @@ def supermimic_reward(env: ManagerBasedRlEnv, command_name: str = "motion") -> t
 
 def supermimic_termination(env: ManagerBasedRlEnv, command_name: str = "motion") -> torch.Tensor:
     command = _command(env, command_name)
-    # Exam worlds keep the hard termination (a fallen exam robot ends that
-    # clip's rollout, matching BlinkMimic2); only the wall-clock timeout is
-    # lifted for them so long clips run to their end.
-    return command.mdp.termination(command.state(), MDP.aux(command.f + 1))
+    if bool(getattr(command, "eval_mode", False)):
+        return torch.zeros_like(command.f, dtype=torch.bool)
+    state = command.state()
+    command._manager_state_cache = state
+    env_step = getattr(env, "common_step_counter", None)
+    command._manager_state_cache_step = env_step
+    termination = getattr(command.mdp, "manager_termination", command.mdp.termination)
+    return termination(state, MDP.aux(command.f + 1))
 
 
 def supermimic_timeout(env: ManagerBasedRlEnv, command_name: str = "motion") -> torch.Tensor:
@@ -1089,7 +1273,13 @@ class SuperMimicContextEvent(ManagerTermBase):
                 asset_cfg.geom_ids,
                 term_name="supermimic_context",
             )
-        torso_ids, _ = self._robot.find_bodies("torso_link", preserve_order=True)
+        body_names = getattr(self._robot, "body_names", ())
+        torso_name = (
+            "robot/torso_link"
+            if any(name.startswith("robot/") for name in body_names)
+            else "torso_link"
+        )
+        torso_ids, _ = self._robot.find_bodies(torso_name, preserve_order=True)
         self._torso_ids, self._ipos_defaults = self._robot.bind_body_ipos_write(
             torso_ids,
             term_name="supermimic_context",
@@ -1337,11 +1527,14 @@ __all__ = [
     "SuperMimicCommandCfg",
     "SuperMimicContextEvent",
     "SuperMimicJointOffsetEvent",
+    "completed_episode_stats",
     "joint_action_target",
     "make_current_info",
     "make_transition_info",
     "merge_current_info",
+    "return_sampler_bin_count",
     "sample_frontier_frames",
+    "sample_return_start_frames",
     "sample_start_frames",
     "start_bin_probabilities",
     "supermimic_clip_end",
