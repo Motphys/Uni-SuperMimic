@@ -301,7 +301,10 @@ class VisualParkourCommand(SuperMimicCommand):
             else:
                 self.terrain_command.reset(rows, self.f[rows], variants[: rows.numel()])
             self._terrain_writer.place(
-                self.terrain_command.boxes[rows], rows, self._env_origins[rows]
+                self.terrain_command.boxes[rows],
+                rows,
+                self._env_origins[rows],
+                reset_mask=mask if fixed_shape else None,
             )
             reset_state = self.reset_state_carrier
             reset_aux = torch.cat((reset_state[0], _rotation_to_quat(reset_state[1])), -1)
@@ -338,7 +341,7 @@ class VisualParkourManagerBasedRlEnv(SuperMimicManagerBasedRlEnv):
 
     def __init__(self, cfg: ManagerBasedRlEnvCfg, backend: SimBackend, num_envs: int):
         super().__init__(cfg, backend, num_envs)
-        if self._reset_state.scene_layout is not None:
+        if self._reset_state.scene_layout is not None and not self.masked_autoreset:
             reset_state = self._reset_state
 
             @contextmanager
@@ -1061,9 +1064,7 @@ def build_visual_env_from_hydra(
         # overflow under multi-obstacle contacts.
         OmegaConf.update(cfg, "env.mjwarp_nconmax", 320, merge=False)
         OmegaConf.update(cfg, "env.mjwarp_njmax", 600, merge=False)
-    if backend != "mjwarp" or write_geom_sizes:
-        # Dynamic geometry and the external RayCamera path are not currently
-        # supported by the visual autoreset capture route.
+    if backend != "mjwarp":
         OmegaConf.update(cfg, "env.autoreset_cuda_graph", False, merge=False)
     scene_xml_path, mjcf_path = Path(scene_xml).resolve(), Path(mjcf_path).resolve()
     if scene_mode == "single_model":
@@ -1100,7 +1101,8 @@ def build_visual_env_from_hydra(
             alignment="body",
             caster="uniray",
             sensor_offset=(0.01, 0.01, 0.44),
-            sync_geometry=True,
+            # The visual external renderer owns a device-resident geometry table.
+            sync_geometry=False,
         )
         ray_group = {
             "terms": {
@@ -1197,9 +1199,7 @@ def build_visual_env_from_config(
         # Parkour contacts need larger capacities than the tracking task defaults.
         OmegaConf.update(cfg, "env.mjwarp_nconmax", 320, merge=False)
         OmegaConf.update(cfg, "env.mjwarp_njmax", 600, merge=False)
-    if backend != "mjwarp" or bool(motion.get("write_geom_sizes", True)):
-        # Dynamic geometry and the external RayCamera path are not currently
-        # supported by the visual autoreset capture route.
+    if backend != "mjwarp":
         OmegaConf.update(cfg, "env.autoreset_cuda_graph", False, merge=False)
 
     _configure_single_model_scene(cfg, scene_xml, mjcf_path)
@@ -1228,7 +1228,8 @@ def build_visual_env_from_config(
         alignment="body",
         caster="uniray",
         sensor_offset=(0.01, 0.01, 0.44),
-        sync_geometry=True,
+        # The visual external renderer updates terrain geometry on device.
+        sync_geometry=False,
     )
     ray_group = {
         "terms": {

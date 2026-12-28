@@ -49,6 +49,9 @@ algo:
   log_every: 10
 
 env:
+  # Dynamic geometry now stays device-resident inside the fixed-shape reset
+  # transaction, so the formal visual task can capture and replay autoreset.
+  autoreset_cuda_graph: true
   scene:
     model_file: tasks/src/unisupermimic_g1/assets/robots/g1/scene_parkour_g1_boxes.xml
   commands:

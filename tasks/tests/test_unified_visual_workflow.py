@@ -49,6 +49,8 @@ def test_shared_trainer_loads_visual_and_tracking_task_specs():
     assert visual.training.task_name == "VisualParkourG1"
     assert visual.algo.iterations == 90001
     assert visual.algo.policy_type == "visual_parkour"
+    assert visual.env.autoreset_cuda_graph is True
+    assert visual.env.commands.motion.write_geom_sizes is True
     assert visual.env.commands.motion.goal_frames == 1
     assert str(visual.env.commands.motion.motion_files[0]).endswith(
         "data/parkour16/parkour16_g1_train.pt"

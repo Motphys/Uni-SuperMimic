@@ -135,6 +135,7 @@ class UniLabTerrainBoxWriter:
         boxes: torch.Tensor,
         env_ids: torch.Tensor,
         env_origins: torch.Tensor,
+        reset_mask: torch.Tensor | None = None,
     ) -> None:
         """Stage selected rows of ``(N,K,10)`` full-size boxes for reset commit.
 
@@ -152,16 +153,35 @@ class UniLabTerrainBoxWriter:
             raise ValueError("env_ids must have one row per box batch entry")
         if env_origins.shape != (boxes.shape[0], 3):
             raise ValueError("env_origins must have shape (N,3)")
+        if reset_mask is not None and (
+            reset_mask.shape != (boxes.shape[0],)
+            or reset_mask.dtype != torch.bool
+            or reset_mask.device != boxes.device
+        ):
+            raise ValueError("reset_mask must be a device-local bool tensor with shape (N,)")
         poses = torch.cat((boxes[..., :3] + env_origins[:, None], boxes[..., 3:7]), dim=-1)
         sizes = 0.5 * boxes[..., 7:10]
         for slot, entity in enumerate(self.entities):
             if self.write_sizes:
-                entity.write_geom_size_to_sim(
-                    sizes[:, slot : slot + 1], env_ids=env_ids, term_name=self.term_name
-                )
+                if reset_mask is not None:
+                    entity.write_geom_size_tensor_mask(
+                        reset_mask,
+                        sizes[:, slot : slot + 1].contiguous(),
+                        term_name=self.term_name,
+                    )
+                else:
+                    entity.write_geom_size_to_sim(
+                        sizes[:, slot : slot + 1], env_ids=env_ids, term_name=self.term_name
+                    )
             if self.use_mocap:
                 body_name = entity.root_body_name
-                if self.tensor_backend is not None:
+                if reset_mask is not None:
+                    entity.write_mocap_pose_tensor_mask(
+                        reset_mask,
+                        poses[:, slot].contiguous(),
+                        term_name=self.term_name,
+                    )
+                elif self.tensor_backend is not None:
                     self.tensor_backend.set_mocap_pose_tensor(
                         body_name, env_ids, poses[:, slot].contiguous()
                     )
